@@ -97,7 +97,13 @@ struct AgentProjectView: View {
                         // The frame moves with the slide; where it rests is the same at any progress.
                         let rest = frame.offsetBy(dx: -values.previewOffset, dy: 0)
                         if playerFrame.map({ !Self.isClose($0, rest) }) ?? true { playerFrame = rest }
-                    })
+                    }
+                ) {
+                    // Sending switches to the agent with the same settle as the switch, to show the message and reply.
+                    PreviewAgentComposer(project: model) { settle(on: .agent) }
+                        .frame(maxWidth: sizeClass == .regular ? 960 : .infinity)
+                        .frame(maxWidth: .infinity)
+                }
                     .id(ObjectIdentifier(preview))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .offset(x: values.previewOffset)
@@ -212,7 +218,7 @@ struct AgentProjectView: View {
     private var title: String {
         if mode == .preview {
             if let scene = preview.playback?.scene {
-                return model.opened?.scenes.first { $0.path == scene }?.name ?? PreviewInfoLine.sceneName(scene)
+                return model.opened?.scenes.first { $0.path == scene }?.name ?? PreviewSceneName.of(scene)
             }
             return project.name
         }

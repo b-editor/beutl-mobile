@@ -164,10 +164,12 @@ final class AgentThreadModel {
 
     // MARK: Acting (`threads.write`)
 
-    /// Sends the draft. The draft is kept when the desktop refuses it, so nothing typed is lost.
-    func send() async {
+    /// Sends the draft. The draft is kept when the desktop refuses it, so nothing typed is lost. Returns whether the
+    /// desktop took the message.
+    @discardableResult
+    func send() async -> Bool {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isSending else { return }
+        guard !text.isEmpty, !isSending else { return false }
         isSending = true
         defer { isSending = false }
         do {
@@ -175,8 +177,10 @@ final class AgentThreadModel {
             actionError = nil
             if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
             if sent.isQueued == true { queuedMessages += 1 }
+            return true
         } catch {
             actionError = AgentActionError.message(error)
+            return false
         }
     }
 

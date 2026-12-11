@@ -123,27 +123,35 @@ struct TimelineOverviewLayout: Equatable {
 }
 
 /// A compact, read-only view of the played scene's timeline under the player: a row per track, each element a bar in
-/// its colour, and the playhead. A tap seeks to the element's start, or to the time between bars. It scrolls when
-/// zoomed in with a pinch, and keeps the playhead in view while playing.
+/// its colour, and the playhead. A tap seeks to the element's start, or to the time between bars. It fills the height
+/// it is given: rows keep their height, so a taller overview shows more tracks, or empty track area under them, and
+/// scrolls when they do not fit. It scrolls sideways when zoomed in with a pinch, and keeps the playhead in view while
+/// playing.
 struct PreviewTimelineOverview: View {
     let model: PreviewModel
-    /// How many rows show before the overview scrolls vertically.
-    var visibleRows = 7
+
+    /// The least height worth showing: the header, the ruler and one row.
+    static let minimumHeight = headerHeight + headerSpacing + TimelineOverviewLayout.height(rows: 1)
+    private static let headerHeight: CGFloat = 20
+    private static let headerSpacing: CGFloat = 6
 
     @State private var zoom: CGFloat = 1
     @State private var pinchStartZoom: CGFloat?
     @State private var viewportWidth: CGFloat = 0
+    @State private var viewportHeight: CGFloat = 0
     @State private var visibleRect: CGRect = .zero
     @State private var isInteracting = false
     @State private var position = ScrollPosition(edge: .leading)
 
     var body: some View {
         if let overview = model.timeline {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Self.headerSpacing) {
                 header(overview)
                 tracks(overview)
             }
             .transition(.opacity)
+        } else {
+            Color.clear
         }
     }
 
@@ -170,15 +178,16 @@ struct PreviewTimelineOverview: View {
         .font(.caption)
         .lineLimit(1)
         .padding(.horizontal, 4)
-        .frame(minHeight: 20)
+        .frame(height: Self.headerHeight)
     }
 
     private func tracks(_ overview: RemoteTimelineOverview) -> some View {
         let layout = TimelineOverviewLayout(overview: overview, viewportWidth: viewportWidth, zoom: zoom)
-        let height = TimelineOverviewLayout.height(rows: min(overview.tracks.count, visibleRows))
+        // At least the viewport's height, so the card has no gap under the rows and a tap below them still seeks.
+        let height = max(layout.contentSize.height, viewportHeight)
         return ScrollView([.horizontal, .vertical]) {
-            TimelineOverviewContent(model: model, overview: overview, layout: layout)
-                .frame(width: layout.contentSize.width, height: layout.contentSize.height)
+            TimelineOverviewContent(model: model, overview: overview, layout: layout, height: height)
+                .frame(width: layout.contentSize.width, height: height)
                 .contentShape(Rectangle())
                 .gesture(SpatialTapGesture().onEnded { tap in
                     seek(to: layout.target(at: tap.location, in: overview))
@@ -189,7 +198,10 @@ struct PreviewTimelineOverview: View {
         .scrollBounceBehavior(.basedOnSize)
         .onScrollGeometryChange(for: CGRect.self, of: \.visibleRect) { _, rect in visibleRect = rect }
         .onScrollPhaseChange { _, phase in isInteracting = phase != .idle }
-        .onGeometryChange(for: CGFloat.self, of: \.size.width) { viewportWidth = $0 }
+        .onGeometryChange(for: CGSize.self, of: \.size) { size in
+            viewportWidth = size.width
+            viewportHeight = size.height
+        }
         .simultaneousGesture(
             MagnifyGesture()
                 .onChanged { value in
@@ -203,7 +215,7 @@ struct PreviewTimelineOverview: View {
         .onChange(of: zoom) { old, new in
             keepPlayheadInPlace(overview: overview, from: old, to: new)
         }
-        .frame(minHeight: TimelineOverviewLayout.height(rows: min(overview.tracks.count, 2)), maxHeight: height)
+        .frame(maxHeight: .infinity)
         // The same translucent surface as the agent screen's cards and code blocks, with no border.
         .background(AgentPalette.surface, in: .rect(cornerRadius: 20, style: .continuous))
         .clipShape(.rect(cornerRadius: 20, style: .continuous))
@@ -265,6 +277,8 @@ private struct TimelineOverviewContent: View {
     let model: PreviewModel
     let overview: RemoteTimelineOverview
     let layout: TimelineOverviewLayout
+    /// The content's height: the rows', or more to fill the card.
+    let height: CGFloat
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -276,9 +290,9 @@ private struct TimelineOverviewContent: View {
                         .offset(x: layout.frame(of: element, row: row).minX, y: layout.rowY(row))
                 }
             }
-            TimelineOverviewPlayhead(model: model, layout: layout)
+            TimelineOverviewPlayhead(model: model, layout: layout, height: height)
         }
-        .frame(width: layout.contentSize.width, height: layout.contentSize.height, alignment: .topLeading)
+        .frame(width: layout.contentSize.width, height: height, alignment: .topLeading)
     }
 }
 
@@ -400,6 +414,7 @@ private struct TimelineElementBar: View {
 private struct TimelineOverviewPlayhead: View {
     let model: PreviewModel
     let layout: TimelineOverviewLayout
+    let height: CGFloat
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !model.isPlaying || model.scrubPosition != nil)) {
@@ -409,7 +424,7 @@ private struct TimelineOverviewPlayhead: View {
             ZStack(alignment: .top) {
                 Rectangle()
                     .fill(BeutlTheme.accent)
-                    .frame(width: 1.5, height: layout.contentSize.height)
+                    .frame(width: 1.5, height: height)
                 UnevenRoundedRectangle(bottomLeadingRadius: 3, bottomTrailingRadius: 3, style: .continuous)
                     .fill(BeutlTheme.accent)
                     .frame(width: 9, height: 7)
