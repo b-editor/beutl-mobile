@@ -115,6 +115,67 @@ final class AgentProjectModel {
         threads.first { $0.id == id }
     }
 
+    // MARK: The preview's composer
+
+    /// Where the preview's composer sends: what the agent screen shows.
+    enum ComposerTarget: Equatable {
+        /// The thread shown.
+        case thread(String)
+        /// The new thread's draft shown, started on its chosen model.
+        case newThread
+        /// Nothing yet: typing begins a new thread's draft.
+        case noThread
+    }
+
+    var composerTarget: ComposerTarget {
+        switch selection {
+        case .thread(let id): .thread(id)
+        case .newThread where newThread != nil: .newThread
+        case .newThread, nil: .noThread
+        }
+    }
+
+    /// The preview composer's text: the unsent draft of what the agent screen shows, so switching between the screens,
+    /// or to another thread, keeps it with its thread.
+    var composerDraft: String {
+        get {
+            switch composerTarget {
+            case .thread(let id): threadModel(for: id).draft
+            case .newThread: newThread?.draft ?? ""
+            case .noThread: ""
+            }
+        }
+        set {
+            switch composerTarget {
+            case .thread(let id): threadModel(for: id).draft = newValue
+            case .newThread: newThread?.draft = newValue
+            case .noThread:
+                guard !newValue.isEmpty else { return }
+                beginNewThread()
+                newThread?.draft = newValue
+            }
+        }
+    }
+
+    /// Sends the preview composer's text to what the agent screen shows, as its own composer would: to the thread
+    /// shown, or by starting the new thread's draft. Returns the screen to show next: the agent once the message is
+    /// sent, so its reply can be watched; the preview when the desktop refused it, with the text kept and the reason
+    /// on the target's ``AgentThreadModel/actionError`` or ``AgentNewThreadModel/actionError``.
+    func sendFromComposer() async -> ProjectMode {
+        switch composerTarget {
+        case .thread(let id):
+            return await threadModel(for: id).send() ? .agent : .preview
+        case .newThread:
+            guard let draft = newThread, let id = await draft.start(in: self) else { return .preview }
+            // Only while this draft is still the one shown: a later draft keeps its unsent text.
+            if newThread === draft { select(threadId: id) }
+            // The thread exists even when its first message was refused; the thread keeps the message and says why.
+            return threadModel(for: id).actionError == nil ? .agent : .preview
+        case .noThread:
+            return .preview
+        }
+    }
+
     private func setThreads(_ list: [RemoteThreadSummary]) {
         let listed = threads
         threads = list.filter { !$0.isArchived }.sorted(by: Self.order)

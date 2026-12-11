@@ -1,26 +1,33 @@
 import SwiftUI
 
-/// The project's preview: the picture the desktop streams, with the playback controls under it. Runs the model while
-/// it is active; leaving it closes the stream.
+/// The project's preview: the picture the desktop streams, with the playback controls under it, then the timeline
+/// overview filling the space down to `composer`, the agent's composer. Runs the model while it is active; leaving it
+/// closes the stream.
+///
+/// With the keyboard up, the composer rises with it and the timeline gives up its room; the player keeps its size.
 ///
 /// The project screen keeps it laid out, inactive, beside the agent, so the swipe between them can slide it in and
 /// move the shared picture to the player's frame, which it reports through `onPlayerFrame`. Until
 /// `liveOpacity` reaches 1 the player draws only its stream over that picture.
-struct PreviewView: View {
+struct PreviewView<Composer: View>: View {
     let model: PreviewModel
     var isActive = true
     /// How much of the live video shows over the shared picture.
     var liveOpacity = 1.0
     /// Receives the player's frame in global coordinates whenever it moves.
     var onPlayerFrame: ((CGRect) -> Void)?
+    private let composer: Composer
     @State private var isFullScreen = false
+    /// The height left for the timeline overview.
+    @State private var timelineRoom: CGFloat = 0
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     init(
         model: PreviewModel, isActive: Bool = true, liveOpacity: Double = 1, startsFullScreen: Bool = false,
-        onPlayerFrame: ((CGRect) -> Void)? = nil
+        onPlayerFrame: ((CGRect) -> Void)? = nil, @ViewBuilder composer: () -> Composer
     ) {
         self.model = model
+        self.composer = composer()
         self.onPlayerFrame = onPlayerFrame
         self.isActive = isActive
         self.liveOpacity = liveOpacity
@@ -41,14 +48,27 @@ struct PreviewView: View {
                 .layoutPriority(1)
             PreviewScrubber(model: model)
             PreviewTransport(model: model) { isFullScreen = true }
-            PreviewInfoLine(model: model)
             PreviewActionError(model: model)
-            PreviewTimelineOverview(model: model)
+            // Room that can shrink to nothing, so the keyboard takes it from the timeline and not from the player. The
+            // timeline fills it, and leaves it while it is too short for one row.
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { timelineRoom = $0 }
+                .overlay(alignment: .top) {
+                    if timelineRoom >= PreviewTimelineOverview.minimumHeight {
+                        PreviewTimelineOverview(model: model)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                    }
+                }
                 .padding(.top, 4)
-            Spacer(minLength: 0)
         }
         .animation(.easeOut(duration: 0.22), value: model.actionError)
         .animation(.easeOut(duration: 0.22), value: model.timeline?.scene)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            composer
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+        }
         .padding(.horizontal, sizeClass == .regular ? 20 : 12)
         .padding(.top, 6)
         .frame(maxWidth: 1000)
@@ -297,63 +317,11 @@ struct PreviewResolutionMenu: View {
     }
 }
 
-/// The scene, the size it is rendered at, its frame rate and the stream's state, in one line.
-struct PreviewInfoLine: View {
-    let model: PreviewModel
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if let playback = model.playback {
-                Text(PreviewInfoLine.sceneName(playback.scene))
-                    .foregroundStyle(.primary)
-                if let size = model.currentResolution {
-                    Text(verbatim: "·")
-                    Text(verbatim: "\(size.width) × \(size.height)")
-                }
-                Text(verbatim: "·")
-                Text(model.frameRate.label)
-            }
-            Spacer(minLength: 8)
-            streamBadge
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-        .padding(.horizontal, 4)
-    }
-
-    @ViewBuilder
-    private var streamBadge: some View {
-        switch model.stream {
-        case .live:
-            Label("Live", systemImage: "circle.fill")
-                .labelStyle(PreviewDotLabelStyle(color: BeutlTheme.online))
-        case .connecting:
-            Label("Connecting", systemImage: "circle.fill")
-                .labelStyle(PreviewDotLabelStyle(color: BeutlTheme.warning))
-        case .failed:
-            Label("Offline", systemImage: "circle.fill")
-                .labelStyle(PreviewDotLabelStyle(color: BeutlTheme.missing))
-        case .idle:
-            EmptyView()
-        }
-    }
-
-    /// "Main" for "Scenes/Main.scene".
-    static func sceneName(_ path: String) -> String {
+/// The scene's name from its path: "Main" for "Scenes/Main.scene".
+enum PreviewSceneName {
+    static func of(_ path: String) -> String {
         let file = path.split(separator: "/").last.map(String.init) ?? path
         return (file as NSString).deletingPathExtension
-    }
-}
-
-private struct PreviewDotLabelStyle: LabelStyle {
-    let color: Color
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            configuration.title
-        }
     }
 }
 
@@ -402,7 +370,7 @@ struct PreviewFullScreenView: View {
                     .buttonBorderShape(.circle)
                     .controlSize(.large)
                 if let playback = model.playback {
-                    Text(PreviewInfoLine.sceneName(playback.scene))
+                    Text(PreviewSceneName.of(playback.scene))
                         .font(.headline)
                         .lineLimit(1)
                         .padding(.horizontal, 14)
