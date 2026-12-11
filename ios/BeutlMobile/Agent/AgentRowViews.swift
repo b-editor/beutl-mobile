@@ -328,6 +328,8 @@ private struct ToolCallRow: View {
     let model: AgentThreadModel
     @Binding var expanded: Set<String>
     @State private var whole: RemoteToolOutput?
+    /// Whether ``whole`` came after the call finished; one fetched while it ran lacks the outputs still to come.
+    @State private var wholeIsFinal = false
     @State private var loadFailed = false
 
     var body: some View {
@@ -357,7 +359,8 @@ private struct ToolCallRow: View {
     @ViewBuilder
     private var detail: some View {
         let input = whole?.input.flatMap(AgentTimeline.readable) ?? call.input
-        let output = whole.map { $0.outputs.compactMap { $0.text ?? $0.uri }.joined(separator: "\n") } ?? call.output
+        let wholeOutput = whole.map { $0.outputs.compactMap { $0.text ?? $0.uri }.joined(separator: "\n") }
+        let output = wholeOutput?.isEmpty == false ? wholeOutput : call.output
         VStack(alignment: .leading, spacing: 6) {
             if let input, !input.isEmpty {
                 Text(input)
@@ -385,13 +388,16 @@ private struct ToolCallRow: View {
                     .foregroundStyle(AgentPalette.subtle)
             }
         }
-        // Runs again when a call that is open becomes cut, as when it completes with a long output.
-        .task(id: call.isCut) {
+        // Runs again when a call that is open becomes cut, as when it completes with a long output, and when a
+        // call fetched while it ran finishes.
+        .task(id: [call.isCut, call.isInProgress]) {
             // A cut event lacks parts of its input or output; the whole call comes on request.
-            guard call.isCut, whole == nil else { return }
+            guard call.isCut, whole == nil || !wholeIsFinal else { return }
             loadFailed = false
             do {
-                whole = try await model.toolOutput(call.toolCallId)
+                let isFinished = !call.isInProgress
+                whole = try await model.toolOutput(call.toolCallId, isFinished: isFinished)
+                wholeIsFinal = isFinished
             } catch is CancellationError {
             } catch {
                 loadFailed = !Task.isCancelled

@@ -108,15 +108,17 @@ struct AgentThreadView: View {
                     .padding(.horizontal, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            if let error = model.liveError {
+                StatusCapsule(text: LocalizedStringKey(error), symbol: "exclamationmark.triangle",
+                              retry: model.canRetryCatchUp ? { model.retryCatchUp() } : nil)
+            }
             if let question {
                 QuestionCard(model: model, request: question)
                     .id(question.requestId)
                     .padding(.horizontal, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
-                if let error = model.liveError {
-                    StatusCapsule(text: LocalizedStringKey(error), symbol: "exclamationmark.triangle")
-                } else if !model.canAct {
+                if model.liveError == nil, !model.canAct {
                     StatusCapsule(text: "Replying from the phone comes in a later update")
                 }
                 AgentComposer(model: model, modelName: model.timeline.model ?? threadModelName,
@@ -160,14 +162,22 @@ private struct LoadEarlierButton: View {
 private struct StatusCapsule: View {
     let text: LocalizedStringKey
     var symbol = "desktopcomputer"
+    /// Shown as "Try Again" after the text, when what failed can be started again.
+    var retry: (() -> Void)?
 
     var body: some View {
-        Label(text, systemImage: symbol)
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(AgentPalette.muted)
-            .padding(.horizontal, 16)
-            .frame(minHeight: 44)
-            .glassEffect(.regular, in: .capsule)
+        HStack(spacing: 12) {
+            Label(text, systemImage: symbol)
+            if let retry {
+                Button("Try Again", action: retry)
+                    .foregroundStyle(BeutlTheme.textPrimary)
+            }
+        }
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(AgentPalette.muted)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44)
+        .glassEffect(.regular, in: .capsule)
     }
 }
 

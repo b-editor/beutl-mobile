@@ -393,6 +393,44 @@ struct AgentThreadModelTests {
         #expect(model.transcript.turns.map(\.id) == ["t1", "t2", "t3", "t4"])
     }
 
+    @Test func offersToRetryACatchUpThatFailedEveryTry() async {
+        let source = source(Self.turns(2))
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source,
+                                     resyncRetryDelay: .milliseconds(10))
+        let task = await start(model) { model.transcript.hasHistory }
+        defer { task.cancel() }
+
+        await source.setHistoryError(RemoteNotConnectedError())
+        await source.store(Self.turn("t3", minute: 9).user("q3").message("a3").completed().events,
+                           projectId: Self.project, threadId: Self.thread)
+        await source.sendResync(projectId: Self.project)
+        await waitUntil { model.canRetryCatchUp }
+        #expect(model.liveError != nil)
+
+        await source.setHistoryError(nil)
+        model.retryCatchUp()
+        await waitUntil { self.texts(model).contains("reply:a3") }
+        #expect(model.liveError == nil)
+        #expect(!model.canRetryCatchUp)
+    }
+
+    @Test func doesNotKeepAToolOutputFetchedWhileTheCallRan() async throws {
+        let turn = Self.turn("t1").user("go")
+        turn.toolStarted("c1", "mcp__beutl__apply_edit")
+        let source = source(turn.events, running: true)
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.timeline.rows.count == 2 }
+        defer { task.cancel() }
+
+        let running = try await model.toolOutput("c1", isFinished: false)
+        #expect(running.outputs.isEmpty)
+        await source.send(Self.turn("t1", minute: 1).toolCompleted("c1", output: "done", status: "completed")
+            .completed().events, projectId: Self.project, threadId: Self.thread)
+        await waitUntil { !model.isRunning }
+        let finished = try await model.toolOutput("c1")
+        #expect(finished.outputs.first?.text == "done")
+    }
+
     @Test func stopsCatchingUpWhenTheThreadIsLeft() async {
         let source = source(Self.turns(2))
         let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
