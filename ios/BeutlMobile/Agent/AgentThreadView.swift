@@ -1,16 +1,11 @@
 import SwiftUI
 
-/// Opens a thread of the project shown.
-struct AgentThreadRoute: Hashable {
-    let threadId: String
-}
-
 /// A thread's conversation with the desktop's agent, live, laid out as T3 Code's mobile app lays out a thread (MIT, see
 /// THIRD_PARTY_NOTICES.md): the feed, then at the bottom a waiting approval over the composer, or a waiting question in
 /// the composer's place.
 struct AgentThreadView: View {
     @Bindable var model: AgentThreadModel
-    /// The model the thread runs on, from the thread list, for the composer's model control.
+    /// The model the thread runs on, from the project's threads, for the composer's model control.
     var threadModelName: String?
     /// Disclosure rows the user opened (finished turns, thoughts, tool calls, groups).
     @State private var expanded: Set<String> = []

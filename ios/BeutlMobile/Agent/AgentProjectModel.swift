@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// The state behind a project's agent screen: the project held open on the desktop and its threads.
+/// The state behind a project's agent screen: the project held open on the desktop, its threads and the one shown.
 @MainActor
 @Observable
 final class AgentProjectModel {
@@ -9,6 +9,12 @@ final class AgentProjectModel {
         case loading
         case loaded
         case failed(String)
+    }
+
+    /// What the screen shows: a thread, or the draft of a new one.
+    enum Selection: Equatable {
+        case thread(String)
+        case newThread
     }
 
     let projectId: String
@@ -20,18 +26,26 @@ final class AgentProjectModel {
     private(set) var threads: [RemoteThreadSummary] = []
     /// The desktop listed at most 100 threads; there are more.
     private(set) var hasMoreThreads = false
-    /// The thread shown beside the list on an iPad.
-    var selectedThreadId: String?
-    /// The thread being started beside the list on an iPad, in place of the selected one.
+    /// The thread shown, or the new thread's draft. Nil until the threads are listed.
+    private(set) var selection: Selection?
+    /// The draft shown while ``selection`` is ``Selection/newThread``.
     private(set) var newThread: AgentNewThreadModel?
+    /// The thread to show first, such as one restored at launch, in place of the most recent one.
+    @ObservationIgnored private var requestedThreadId: String?
 
     /// One model per thread opened, kept while the screen lives so going back and forth keeps its conversation.
     @ObservationIgnored private var isOpening = false
     @ObservationIgnored private var threadModels: [String: AgentThreadModel] = [:]
 
-    init(projectId: String, source: any AgentSource) {
+    init(projectId: String, source: any AgentSource, threadId: String? = nil) {
         self.projectId = projectId
         self.source = source
+        requestedThreadId = threadId
+    }
+
+    /// The ID of the thread shown, unless a new thread's draft is.
+    var selectedThreadId: String? {
+        if case .thread(let id) = selection { id } else { nil }
     }
 
     /// Opens the project on the desktop and follows its thread list until the task is cancelled, then closes it.
@@ -85,16 +99,16 @@ final class AgentProjectModel {
         AgentNewThreadModel(projectId: projectId, source: source)
     }
 
-    /// Shows a new thread's draft beside the list on an iPad.
-    func beginNewThread() {
-        if newThread == nil { newThread = makeNewThread() }
-        selectedThreadId = nil
+    /// Shows a thread in place of the one shown.
+    func select(threadId: String) {
+        newThread = nil
+        selection = .thread(threadId)
     }
 
-    /// The draft beside the list became a thread, or another thread was chosen.
-    func endNewThread(selecting threadId: String?) {
-        newThread = nil
-        if let threadId { selectedThreadId = threadId }
+    /// Shows a new thread's draft, keeping the draft already started.
+    func beginNewThread() {
+        if newThread == nil { newThread = makeNewThread() }
+        selection = .newThread
     }
 
     func thread(_ id: String) -> RemoteThreadSummary? {
@@ -102,8 +116,27 @@ final class AgentProjectModel {
     }
 
     private func setThreads(_ list: [RemoteThreadSummary]) {
+        let listed = threads
         threads = list.filter { !$0.isArchived }.sorted(by: Self.order)
-        if let selected = selectedThreadId, thread(selected) == nil { selectedThreadId = nil }
+        // A thread just started may not be listed yet: give up on the thread shown only when it was listed and is gone.
+        if let selected = selectedThreadId, listed.contains(where: { $0.id == selected }), thread(selected) == nil {
+            selection = nil
+        }
+        if selection == nil {
+            switch Self.firstSelection(threads: threads, requested: requestedThreadId) {
+            case .thread(let id): select(threadId: id)
+            case .newThread: beginNewThread()
+            }
+            requestedThreadId = nil
+        }
+    }
+
+    /// What a project opens on: the thread asked for, else the first thread (pinned first, then the most recent), else
+    /// a new thread's draft.
+    static func firstSelection(threads: [RemoteThreadSummary], requested: String?) -> Selection {
+        if let requested, threads.contains(where: { $0.id == requested }) { return .thread(requested) }
+        if let first = threads.first { return .thread(first.id) }
+        return .newThread
     }
 
     /// Pinned first, then the latest activity first; ties by title.
@@ -115,7 +148,7 @@ final class AgentProjectModel {
     }
 }
 
-/// What a row of the thread list shows, worked out from a ``RemoteThreadSummary``.
+/// What the title menu shows of a thread, worked out from a ``RemoteThreadSummary``.
 struct AgentThreadRow: Identifiable, Hashable, Sendable {
     let thread: RemoteThreadSummary
 

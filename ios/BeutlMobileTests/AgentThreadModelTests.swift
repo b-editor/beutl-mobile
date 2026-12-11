@@ -536,6 +536,58 @@ struct AgentProjectModelTests {
         #expect(opens == 1)
     }
 
+    @Test func opensOnTheFirstThread() async {
+        let model = AgentProjectModel(projectId: "launch-teaser", source: FakeAgentSource.sample())
+        #expect(model.selection == nil)
+        await model.open()
+        #expect(model.selection == .thread(FakeAgentSource.introThread))
+        #expect(model.newThread == nil)
+    }
+
+    @Test func opensANewThreadInAProjectWithoutThreads() async {
+        let model = AgentProjectModel(projectId: "product-demo", source: FakeAgentSource.sample())
+        await model.open()
+        #expect(model.threads.isEmpty)
+        #expect(model.selection == .newThread)
+        #expect(model.newThread != nil)
+    }
+
+    @Test func opensOnTheThreadAskedForWhileItIsListed() async {
+        let asked = AgentProjectModel(
+            projectId: "launch-teaser", source: FakeAgentSource.sample(), threadId: FakeAgentSource.musicThread)
+        await asked.open()
+        #expect(asked.selection == .thread(FakeAgentSource.musicThread))
+
+        let gone = AgentProjectModel(projectId: "launch-teaser", source: FakeAgentSource.sample(), threadId: "gone")
+        await gone.open()
+        #expect(gone.selection == .thread(FakeAgentSource.introThread))
+    }
+
+    @Test func switchesBetweenThreadsAndANewOne() async {
+        let model = AgentProjectModel(projectId: "launch-teaser", source: FakeAgentSource.sample())
+        await model.open()
+        model.beginNewThread()
+        #expect(model.selection == .newThread)
+        let draft = model.newThread
+        model.beginNewThread()
+        #expect(model.newThread === draft)
+        model.select(threadId: FakeAgentSource.gradeThread)
+        #expect(model.selection == .thread(FakeAgentSource.gradeThread))
+        #expect(model.selectedThreadId == FakeAgentSource.gradeThread)
+        #expect(model.newThread == nil)
+        // A refresh keeps the thread shown.
+        await model.refreshThreads()
+        #expect(model.selection == .thread(FakeAgentSource.gradeThread))
+    }
+
+    @Test func keepsAThreadJustStartedThatIsNotListedYet() async {
+        let model = AgentProjectModel(projectId: "launch-teaser", source: FakeAgentSource.sample())
+        await model.open()
+        model.select(threadId: "just-started")
+        await model.refreshThreads()
+        #expect(model.selection == .thread("just-started"))
+    }
+
     @Test func reportsAProjectItCannotOpen() async {
         let model = AgentProjectModel(projectId: "nope", source: FakeAgentSource())
         await model.open()
