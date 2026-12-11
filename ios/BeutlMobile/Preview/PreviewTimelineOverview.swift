@@ -267,14 +267,6 @@ private struct TimelineOverviewContent: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             TimelineOverviewRuler(layout: layout, frameRate: model.frameRate)
-            // Past the scene's end, as the desktop shades it.
-            if layout.span > layout.duration {
-                Rectangle()
-                    .fill(.black.opacity(0.28))
-                    .frame(width: max(0, layout.contentSize.width - layout.x(layout.duration)),
-                           height: layout.contentSize.height)
-                    .offset(x: layout.x(layout.duration))
-            }
             ForEach(Array(overview.tracks.enumerated()), id: \.offset) { row, track in
                 ForEach(track.elements, id: \.id) { element in
                     TimelineElementBar(element: element)
