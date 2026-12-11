@@ -166,6 +166,7 @@ private struct WorkSectionRow: View {
     }
 }
 
+@MainActor
 private func toggle(_ id: String, in expanded: Binding<Set<String>>) {
     UISelectionFeedbackGenerator().selectionChanged()
     withAnimation(.linear(duration: 0.18)) {
@@ -335,11 +336,9 @@ private struct ToolCallRow: View {
     }
 
     private var label: Text {
-        var text = Text(call.isInProgress ? call.heading : call.name).foregroundStyle(BeutlTheme.textPrimary)
-        if let summary = call.activitySummary {
-            text = text + Text("  ") + Text(summary)
-        }
-        return text
+        let name = Text(call.isInProgress ? call.heading : call.name).foregroundStyle(BeutlTheme.textPrimary)
+        guard let summary = call.activitySummary else { return name }
+        return Text("\(name)  \(summary)")
     }
 
     private var symbol: String {
