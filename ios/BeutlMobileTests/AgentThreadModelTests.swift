@@ -31,15 +31,16 @@ struct AgentThreadModelTests {
         return task
     }
 
+    /// Polls until `condition` holds, giving up after ``pollBudget`` polls: a stalled runner costs one poll each time.
     private func waitUntil(_ condition: @MainActor () -> Bool) async {
-        for _ in 0..<500 where !condition() {
+        for _ in 0..<pollBudget where !condition() {
             try? await Task.sleep(for: .milliseconds(5))
         }
         #expect(condition())
     }
 
     private func waitForRequests(_ source: FakeAgentSource, _ count: Int) async {
-        for _ in 0..<500 where await source.historyRequests.count < count {
+        for _ in 0..<pollBudget where await source.historyRequests.count < count {
             try? await Task.sleep(for: .milliseconds(5))
         }
         #expect(await source.historyRequests.count >= count)
@@ -371,21 +372,23 @@ struct AgentThreadModelTests {
 
     @Test func triesAFailedCatchUpAgain() async {
         let source = source(Self.turns(2))
-        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        // A short delay, and an error that fails the first try alone: clearing the error after the first try would
+        // race the retry's timer on a stalled runner.
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source,
+                                     resyncRetryDelay: .milliseconds(10))
         let task = await start(model) { model.transcript.hasHistory }
         defer { task.cancel() }
 
-        await source.setHistoryError(RemoteNotConnectedError())
+        await source.failNextHistory(RemoteNotConnectedError())
         // t3 comes only from the catch-up: the new subscription brings the latest turn, t4.
         await source.store(Self.turn("t3", minute: 9).user("q3").message("a3").completed().events
             + Self.turn("t4", minute: 10).user("q4").events, projectId: Self.project, threadId: Self.thread)
         await source.sendResync(projectId: Self.project)
-        await waitForRequests(source, 2)
-        await source.setHistoryError(nil)
-        // The retry comes two seconds later.
-        for _ in 0..<100 where !texts(model).contains("reply:a3") { try? await Task.sleep(for: .milliseconds(50)) }
-        #expect(texts(model).contains("reply:a3"))
+        await waitUntil { self.texts(model).contains("reply:a3") }
         #expect(model.transcript.turns.map(\.id) == ["t1", "t2", "t3", "t4"])
+        // The newest page, the failed try and the retry.
+        #expect(await source.historyRequests.count == 3)
+        #expect(model.liveError == nil)
     }
 
     @Test func offersToRetryACatchUpThatFailedEveryTry() async {
@@ -458,7 +461,12 @@ struct AgentThreadModelTests {
         await source.store(Self.turn("t12", minute: 13).message("late").events,
                            projectId: Self.project, threadId: Self.thread)
         await source.setMaxPageEvents(long.events.count + 2)
+        // The desktop answers the catch-up after it sends the new subscription's turn. Without the hold, a busy
+        // runner can hand the model the first page before that turn, and the catch-up rightly stops at t12.
+        await source.holdHistory()
         await source.sendResync(projectId: Self.project)
+        await waitUntil { model.transcript.turns.last?.events.count == long.events.count + 1 }
+        await source.releaseHistory()
         await waitForRequests(source, 3)
         await waitUntil { model.transcript.turns.last?.events.count == long.events.count + 1 }
         #expect(model.transcript.turns.map(\.id) == (3...12).map { "t\($0)" })
