@@ -31,6 +31,8 @@ actor FakeAgentSource: AgentSource {
     var historyError: (any Error)?
     /// How many more `threads/history` requests throw ``historyError`` before it clears; nil while it stays.
     private var historyFailuresLeft: Int?
+    /// How long `threads/history` takes to answer, as a desktop over the relay does.
+    private let historyDelay: Duration
     private var isHoldingHistory = false
     private var heldHistory: [CheckedContinuation<Void, Never>] = []
     private(set) var openCount = 0
@@ -50,7 +52,8 @@ actor FakeAgentSource: AgentSource {
     private var startedTurns = 0
 
     init(projects: [RemoteProject] = [], threads: [String: [Thread]] = [:],
-         providers: RemoteAgentProviders = FakeAgentSource.sampleProviders) {
+         providers: RemoteAgentProviders = FakeAgentSource.sampleProviders, historyDelay: Duration = .zero) {
+        self.historyDelay = historyDelay
         self.projects = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.threads = threads
         self.agentProviders = providers
@@ -90,6 +93,9 @@ actor FakeAgentSource: AgentSource {
             projectId: projectId, threadId: threadId, before: before, maxTurns: maxTurns))
         if isHoldingHistory {
             await withCheckedContinuation { heldHistory.append($0) }
+        }
+        if historyDelay > .zero {
+            try await Task.sleep(for: historyDelay)
         }
         if let historyError {
             if let left = historyFailuresLeft {

@@ -145,6 +145,7 @@ extension FakeAgentSource {
     static let gradeThread = "a3e9f1d2-6b7c-4d8e-9f0a-1b2c3d4e5f62"
     static let musicThread = "c5b4a392-8d7e-4f6a-8b9c-0d1e2f3a4b63"
     static let routeThread = "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a64"
+    static let logoThread = "f7e6d5c4-b3a2-4910-8f7e-6d5c4b3a2965"
 
     /// Providers as a desktop with Claude Code and Codex set up lists them.
     static let sampleProviders = RemoteAgentProviders(
@@ -164,7 +165,7 @@ extension FakeAgentSource {
         defaultProviderId: "claude", defaultPermissionMode: .supervised)
 
     /// Threads like the ones a desktop's agents leave, for the projects of ``FakeProjectListSource/sample(now:)``.
-    static func sample(now: Date = .now) -> FakeAgentSource {
+    static func sample(now: Date = .now, historyDelay: Duration = .zero) -> FakeAgentSource {
         func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
         func iso(_ date: Date) -> String { date.formatted(.iso8601) }
         let projects = FakeProjectListSource.sampleProjects(now: now)
@@ -242,6 +243,31 @@ extension FakeAgentSource {
             .question("q-2", "Which map style should the animation use?", header: "Map style",
                       options: ["Satellite", "Illustrated", "Minimal line"])
 
+        // Title Animation Tests: a long thread of tall Japanese replies, more turns than one page holds.
+        let logo = (0..<14).flatMap { index in
+            let turn = FakeTurn(threadId: logoThread, turnId: "t-logo-\(index)", at: ago(Double(60 * 3 - index * 10)))
+            turn.user(index.isMultiple(of: 2)
+                ? "ロゴの描き出しをもう少し速くして、\(index + 1) 回目の書き出しをお願いします。"
+                : "AI っぽさを減らして、線の太さを揃えてください。")
+                .tool("call-logo-\(index)", "mcp__beutl__apply_edit", input: .object(["operations": .integer(3)]),
+                      output: "Updated 3 elements")
+                .tool("call-logo-export-\(index)", "mcp__beutl__export_video",
+                      input: .object(["path": .string("output/Project1-beutl-new-logo-v\(index + 1).mp4")]),
+                      output: "Exported 4.2 s")
+                .message("""
+                    \(index + 1) 回目の調整が終わりました。変更点は次のとおりです。
+
+                    - 線の描き出しを **1.4 秒** から **1.0 秒** に短くしました。
+                    - `Beutl ロゴ変更-描き出し比較.mp4`: 線の描き出しを、1.4 秒版と 1.0 秒版で左右に並べた比較用の短い動画です。
+                    - `Project1-beutl-new-logo-v\(index + 1).mp4`: AI っぽさを直した直後の版です。
+                    - `Project1-beutl-new-logo.mp4`: 最初の版です。
+
+                    Finder で開くなら、ターミナルで `open "/Volumes/Transcend/Projects/beutl2-teaser-one-object-per-element/output"` を実行してください。
+                    """, id: "m-logo-\(index)")
+                .completed()
+            return turn.events
+        }
+
         func summary(
             _ id: String, _ title: String, provider: String, model: String, state: RemoteAgentState,
             unread: Bool, pinned: Bool = false, at: Date
@@ -273,7 +299,13 @@ extension FakeAgentSource {
                                      model: "claude-opus-5-5", state: .needsApproval, unread: true, at: ago(39)),
                     events: route.events, isRunning: true),
             ],
+            "title-tests": [
+                Thread(
+                    summary: summary(logoThread, "Beutl のロゴを変更", provider: "claude", model: "claude-opus-5-5",
+                                     state: .idle, unread: false, at: ago(60)),
+                    events: logo),
+            ],
         ]
-        return FakeAgentSource(projects: projects, threads: threads)
+        return FakeAgentSource(projects: projects, threads: threads, historyDelay: historyDelay)
     }
 }
