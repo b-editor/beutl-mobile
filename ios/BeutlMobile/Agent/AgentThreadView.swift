@@ -9,6 +9,9 @@ struct AgentThreadView: View {
     var threadModelName: String?
     /// Disclosure rows the user opened (finished turns, thoughts, tool calls, groups).
     @State private var expanded: Set<String> = []
+    /// Where the transcript is scrolled, so it can be put back on its end.
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var follow = TranscriptFollow()
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var maxWidth: CGFloat { sizeClass == .regular ? 960 : .infinity }
@@ -91,6 +94,21 @@ struct AgentThreadView: View {
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        .scrollPosition($position)
+        // The anchor alone loses the end as lazily laid out rows settle and history comes in above them.
+        .onScrollPhaseChange { _, phase in
+            follow.userScrolling(phase == .tracking || phase == .interacting || phase == .decelerating)
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            TranscriptFollow.distanceFromEnd(
+                contentHeight: geometry.contentSize.height, containerHeight: geometry.containerSize.height,
+                offset: geometry.contentOffset.y, topInset: geometry.contentInsets.top,
+                bottomInset: geometry.contentInsets.bottom)
+        } action: { _, distance in
+            if follow.geometryChanged(distanceFromEnd: distance) {
+                position.scrollTo(edge: .bottom)
+            }
+        }
         .scrollDismissesKeyboard(.interactively)
     }
 
