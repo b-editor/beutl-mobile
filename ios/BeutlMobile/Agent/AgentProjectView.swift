@@ -57,7 +57,10 @@ struct AgentProjectView: View {
                     .id(id)
             case .newThread:
                 if let draft = model.newThread {
-                    AgentNewThreadView(model: draft, project: model) { model.select(threadId: $0) }
+                    AgentNewThreadView(model: draft, project: model) { [weak draft] id in
+                        // Only while this draft is still the one shown: a later draft keeps its unsent text.
+                        if let draft, model.newThread === draft { model.select(threadId: id) }
+                    }
                         .id(ObjectIdentifier(draft))
                 }
             case nil:

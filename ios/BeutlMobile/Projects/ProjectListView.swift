@@ -6,9 +6,10 @@ import SwiftUI
 /// opens on its own screen; on an iPad the projects are the sidebar and the chosen project's thread is beside them.
 struct ProjectListView: View {
     @State private var model: ProjectListModel
-    @State private var path = NavigationPath()
-    /// The project beside the sidebar on an iPad.
-    @State private var selected: ProjectRoute?
+    /// The open project: pushed on a phone, beside the sidebar on an iPad. One state for both, so the project stays
+    /// open when the window changes width.
+    @State private var path: [ProjectRoute] = []
+    private var selected: ProjectRoute? { path.last }
     @Environment(\.horizontalSizeClass) private var sizeClass
     private let agent: any AgentSource
 
@@ -16,11 +17,7 @@ struct ProjectListView: View {
         _model = State(initialValue: ProjectListModel(source: source))
         self.agent = agent
         if let route = FakeData.openRoute {
-            let project = ProjectRoute(id: route.project, threadId: route.thread)
-            var path = NavigationPath()
-            path.append(project)
-            _path = State(initialValue: path)
-            _selected = State(initialValue: project)
+            _path = State(initialValue: [ProjectRoute(id: route.project, threadId: route.thread)])
         }
     }
 
@@ -152,7 +149,7 @@ struct ProjectListView: View {
             ProjectRowView(row: row, thumbnails: model.thumbnails)
         } else if sizeClass == .regular {
             Button {
-                selected = ProjectRoute(id: row.id)
+                path = [ProjectRoute(id: row.id)]
             } label: {
                 ProjectRowView(row: row, thumbnails: model.thumbnails)
                     .overlay {
