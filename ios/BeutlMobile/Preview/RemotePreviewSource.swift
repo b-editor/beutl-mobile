@@ -56,6 +56,26 @@ actor RemotePreviewSource: PreviewSource {
         _ = try? await session.request(RemotePlaybackMethods.close, params: params)
     }
 
+    func subscribeTimeline(projectId: String, scene: String?) async throws -> RemoteTimelineOverview {
+        let params = try JSONValue.encode(RemoteTimelineParams(projectId: projectId, scene: scene))
+        let result = try await call(
+            RemoteTimelineMethods.subscribe, params: params, retry: true, capability: RemoteTimelineMethods.capability)
+        do {
+            return try JSONValue.decode(RemoteTimelineOverview.self, from: result)
+        } catch {
+            throw RemoteRPCError(
+                code: RemoteErrorCodes.internalError,
+                message: "\(RemoteTimelineMethods.subscribe) returned an unexpected result.")
+        }
+    }
+
+    func unsubscribeTimeline(projectId: String) async {
+        guard let params = try? JSONValue.encode(RemoteTimelineParams(projectId: projectId)),
+              let session = await connection.session, await !session.isClosed,
+              await session.supports(RemoteTimelineMethods.capability) else { return }
+        _ = try? await session.request(RemoteTimelineMethods.unsubscribe, params: params)
+    }
+
     func events(projectId: String) async -> AsyncStream<PreviewEvent> {
         let notifications = connection.notifications()
         let states = connection.states()
@@ -72,6 +92,10 @@ actor RemotePreviewSource: PreviewSource {
                         guard let signal = try? notification.decodeParams(as: RemotePreviewSignal.self),
                               signal.projectId == projectId else { continue }
                         continuation.yield(.signal(signal))
+                    case RemoteTimelineMethods.changed:
+                        guard let overview = try? notification.decodeParams(as: RemoteTimelineOverview.self),
+                              overview.projectId == projectId else { continue }
+                        continuation.yield(.timeline(overview))
                     default:
                         continue
                     }
@@ -109,11 +133,14 @@ actor RemotePreviewSource: PreviewSource {
 
     /// Sends a request once the connection is on a session. With `retry`, a session that ends before it answers is
     /// tried again on the next one; without, the error is the caller's, since a step or a seek must not run twice.
-    private func call(_ method: String, params: JSONValue?, retry: Bool) async throws -> JSONValue {
+    private func call(
+        _ method: String, params: JSONValue?, retry: Bool, capability: String = RemotePlaybackMethods.capability
+    ) async throws -> JSONValue {
         while true {
             try await waitUntilConnected()
             if let session = await connection.session, await !session.isClosed {
-                guard await session.supports(RemotePlaybackMethods.capability) else {
+                guard await session.supports(capability) else {
+                    if capability == RemoteTimelineMethods.capability { throw RemoteTimelineUnsupportedError() }
                     throw RemotePlaybackUnsupportedError()
                 }
                 do {

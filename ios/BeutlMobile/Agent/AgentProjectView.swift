@@ -40,7 +40,7 @@ struct AgentProjectView: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { AgentBackdropView(source: backdrop) }
+            .background { AgentBackdropView(source: backdrop, isCleared: mode == .preview) }
             .navigationTitle(title)
             .navigationSubtitle(mode == .preview || model.selection != nil ? project.name : "")
             .navigationBarTitleDisplayMode(.inline)

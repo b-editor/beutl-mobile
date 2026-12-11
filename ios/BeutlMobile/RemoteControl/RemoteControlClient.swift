@@ -43,7 +43,7 @@ final class RemoteControlClient: RemoteControlStatus {
         var options = options
         for capability in [
             RemoteProjectMethods.capability, RemoteThreadMethods.capability, RemoteThreadMethods.writeCapability,
-            RemotePlaybackMethods.capability,
+            RemotePlaybackMethods.capability, RemoteTimelineMethods.capability,
         ]
             where !options.capabilities.contains(capability)
         {
