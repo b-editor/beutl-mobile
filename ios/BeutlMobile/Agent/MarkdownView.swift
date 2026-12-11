@@ -95,7 +95,14 @@ enum MarkdownBlock: Equatable, Sendable {
     static func inline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        guard var string = try? AttributedString(markdown: text, options: options) else { return AttributedString(text) }
+        // The agent writes these: keep only web and mail links, so a tap never opens another app's scheme.
+        for run in string.runs {
+            if let url = run.link, !["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
+                string[run.range].link = nil
+            }
+        }
+        return string
     }
 }
 

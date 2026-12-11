@@ -409,3 +409,11 @@ struct MarkdownBlockTests {
         #expect(MarkdownBlock.parse("```\nwriting") == [.code(language: nil, text: "writing")])
     }
 }
+
+struct MarkdownLinkTests {
+    @Test func keepsOnlyWebAndMailLinks() {
+        let text = MarkdownBlock.inline("[web](https://beutl.net) [app](someapp://do) [mail](mailto:a@b.c)")
+        let links = text.runs.compactMap(\.link).map(\.absoluteString)
+        #expect(links == ["https://beutl.net", "mailto:a@b.c"])
+    }
+}
