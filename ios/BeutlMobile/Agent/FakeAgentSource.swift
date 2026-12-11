@@ -29,6 +29,10 @@ actor FakeAgentSource: AgentSource {
     var maxPageEvents = Int.max
     /// When set, `threads/history` throws it.
     var historyError: (any Error)?
+    /// How many more `threads/history` requests throw ``historyError`` before it clears; nil while it stays.
+    private var historyFailuresLeft: Int?
+    private var isHoldingHistory = false
+    private var heldHistory: [CheckedContinuation<Void, Never>] = []
     private(set) var openCount = 0
     private(set) var closeCount = 0
     private(set) var subscribeCount = 0
@@ -79,7 +83,19 @@ actor FakeAgentSource: AgentSource {
     {
         historyRequests.append(RemoteThreadHistoryParams(
             projectId: projectId, threadId: threadId, before: before, maxTurns: maxTurns))
-        if let historyError { throw historyError }
+        if isHoldingHistory {
+            await withCheckedContinuation { heldHistory.append($0) }
+        }
+        if let historyError {
+            if let left = historyFailuresLeft {
+                historyFailuresLeft = left - 1
+                if left <= 1 {
+                    self.historyError = nil
+                    historyFailuresLeft = nil
+                }
+            }
+            throw historyError
+        }
         let events = thread(projectId, threadId)?.events ?? []
         let before = min(max(before ?? events.count, 0), events.count)
         let (entries, start) = Self.page(events, before: before, maxTurns: min(max(maxTurns ?? 10, 1), 50),
@@ -250,6 +266,26 @@ actor FakeAgentSource: AgentSource {
 
     func setHistoryError(_ error: (any Error)?) {
         historyError = error
+        historyFailuresLeft = nil
+    }
+
+    /// The next `count` history requests throw `error`; the ones after them succeed.
+    func failNextHistory(_ error: any Error, count: Int = 1) {
+        historyError = error
+        historyFailuresLeft = count
+    }
+
+    /// History requests wait until ``releaseHistory()``, as replies the desktop has yet to send. They are counted in
+    /// ``historyRequests`` as they come in.
+    func holdHistory() {
+        isHoldingHistory = true
+    }
+
+    func releaseHistory() {
+        isHoldingHistory = false
+        let held = heldHistory
+        heldHistory = []
+        for continuation in held { continuation.resume() }
     }
 
     func setProviders(_ providers: RemoteAgentProviders) {
