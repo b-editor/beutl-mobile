@@ -641,6 +641,20 @@ struct PreviewTimelineTests {
         #expect(await source.timelineCalls.count == 1)
     }
 
+    @Test func aNewSessionAsksAgainForTheTimelineAnUnsupportedOneRefused() async throws {
+        await source.setTimelineErrors([RemoteTimelineUnsupportedError()])
+        let model = makeModel()
+        let task = Task { await model.run() }
+        defer { task.cancel() }
+        try await waitUntil("the refused subscription") { await source.timelineCalls.count == 1 }
+        #expect(model.timeline == nil)
+
+        // The desktop came back as a build that has the timeline.
+        await source.send(.resync)
+        try await waitUntil("the new subscription") { await source.timelineCalls.count == 2 }
+        try await waitUntil("the overview") { model.timeline?.scene == "Main.scene" }
+    }
+
     @Test func aRefusedSubscriptionLeavesThePreviewWorking() async throws {
         // -32010: the project is not in the list.
         await source.setTimelineErrors([RemoteRPCError(code: -32010, message: "The project is not in the list.")])

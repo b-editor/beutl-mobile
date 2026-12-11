@@ -237,7 +237,9 @@ struct PreviewTimelineOverview: View {
     private func followPlayhead(overview: RemoteTimelineOverview) async {
         while !Task.isCancelled {
             if !isInteracting, visibleRect.width > 0 {
-                let layout = TimelineOverviewLayout(overview: overview, viewportWidth: viewportWidth, zoom: zoom)
+                // The latest overview of this scene, so the mapping matches the rendered one after an edit.
+                let current = model.timeline.flatMap { $0.scene == overview.scene ? $0 : nil } ?? overview
+                let layout = TimelineOverviewLayout(overview: current, viewportWidth: viewportWidth, zoom: zoom)
                 let x = layout.x(model.currentPosition)
                 if x < visibleRect.minX + 4 || x > visibleRect.maxX - 12 {
                     let target = max(0, x - visibleRect.width * 0.15)

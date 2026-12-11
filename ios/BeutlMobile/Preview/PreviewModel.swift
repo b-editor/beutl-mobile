@@ -290,8 +290,11 @@ final class PreviewModel {
             guard overview.projectId == projectId, overview.scene == timelineScene else { return }
             timeline = overview
         case .resync:
-            // The desktop forgot the playback, its stream and the timeline subscription.
+            // The desktop forgot the playback, its stream and the timeline subscription. The new session may also
+            // be a different desktop build, so whether it has `timeline` is asked again, and the old overview goes.
             timelineScene = nil
+            timelineUnsupported = false
+            timeline = nil
             await load()
             if playback != nil {
                 failures = 0
