@@ -6,6 +6,10 @@ import Testing
 struct AccountSessionTests {
     private let server = BeutlServer(origin: URL(string: "https://beutl.example")!)
 
+    /// Sign-in tests use software keys: a Secure Enclave key in the simulator goes through `ctkd`, which stalled the
+    /// whole test process for about 10 s per key on a freshly booted CI simulator (#12).
+    private static func softwareKey() throws -> ProofKey { try ProofKey.create(useSecureEnclave: false) }
+
     private func signedInStore(expiresAt: Date) throws -> InMemorySecureStore {
         let store = InMemorySecureStore()
         try ProofKey.create(useSecureEnclave: false).save(to: store)
@@ -64,7 +68,7 @@ struct AccountSessionTests {
             }
             return (200, #"{"id":"u","name":"yuto","displayName":"Yuto"}"#)
         }
-        let session = AccountSession(server: server, transport: transport, store: store)
+        let session = AccountSession(server: server, transport: transport, store: store, makeProofKey: Self.softwareKey)
         await session.signIn(deviceName: "iPhone") { url in
             let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value
             return URL(string: "net.beditor.beutl-mobile:/oauth2/callback?code=c&state=\(state ?? "")")!
@@ -75,7 +79,9 @@ struct AccountSessionTests {
     }
 
     @Test func staysSignedOutWithoutAnErrorWhenTheUserCancels() async {
-        let session = AccountSession(server: server, transport: StubTransport { _ in (500, "") }, store: InMemorySecureStore())
+        let session = AccountSession(
+            server: server, transport: StubTransport { _ in (500, "") }, store: InMemorySecureStore(),
+            makeProofKey: Self.softwareKey)
         await session.signIn(deviceName: "iPhone") { _ in throw CancellationError() }
         #expect(session.state == .signedOut)
         #expect(session.signInError == nil)
