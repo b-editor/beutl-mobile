@@ -204,12 +204,9 @@ struct PreviewTimelineOverview: View {
             keepPlayheadInPlace(overview: overview, from: old, to: new)
         }
         .frame(minHeight: TimelineOverviewLayout.height(rows: min(overview.tracks.count, 2)), maxHeight: height)
-        .background(BeutlTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(BeutlTheme.border)
-        }
+        // The same translucent surface as the agent screen's cards and code blocks, with no border.
+        .background(AgentPalette.surface, in: .rect(cornerRadius: 20, style: .continuous))
+        .clipShape(.rect(cornerRadius: 20, style: .continuous))
         .task(id: overview.scene) { await followPlayhead(overview: overview) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Timeline")
