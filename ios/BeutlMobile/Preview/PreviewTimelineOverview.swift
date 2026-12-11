@@ -16,6 +16,15 @@ struct TimelineOverviewLayout: Equatable {
     /// The widest the content may grow.
     static let maxContentWidth: CGFloat = 24_000
 
+    /// The longest scene the overview draws, and how far past its end elements may reach.
+    static let maxDuration: Double = 48 * 3600
+    static let maxOverrun: Double = 3600
+
+    /// A finite value within `range`; NaN becomes its lower bound.
+    static func clamp(_ value: Double, to range: ClosedRange<Double>) -> Double {
+        value.isNaN ? range.lowerBound : min(max(value, range.lowerBound), range.upperBound)
+    }
+
     /// The seconds the overview spans, from the scene's start.
     let span: Double
     let duration: Double
@@ -23,9 +32,11 @@ struct TimelineOverviewLayout: Equatable {
     let rows: Int
 
     init(overview: RemoteTimelineOverview, viewportWidth: CGFloat, zoom: CGFloat = 1) {
-        let end = overview.tracks.flatMap(\.elements).map { $0.start + $0.length }.max() ?? 0
-        duration = max(0, overview.duration)
-        span = max(duration, end, 1.0 / 30)
+        // The desktop's numbers are clamped, so a bad overview cannot stall the ruler or trap a conversion.
+        duration = Self.clamp(overview.duration, to: 0...Self.maxDuration)
+        let end = overview.tracks.flatMap(\.elements).map { Self.clamp($0.start + $0.length, to: 0...Self.maxDuration) }
+            .max() ?? 0
+        span = max(duration, min(end, duration + Self.maxOverrun), 1.0 / 30)
         rows = overview.tracks.count
         let fit = Self.fittingPointsPerSecond(span: span, viewportWidth: viewportWidth)
         pointsPerSecond = min(fit * max(1, zoom), Self.closestPointsPerSecond(span: span, fit: fit))
@@ -69,8 +80,8 @@ struct TimelineOverviewLayout: Equatable {
 
     /// The bar of an element on a row. A part before the scene's start is cut; a bar stays wide enough to see.
     func frame(of element: RemoteTimelineElement, row: Int) -> CGRect {
-        let start = x(max(0, element.start))
-        let end = x(max(0, element.start + element.length))
+        let start = x(Self.clamp(element.start, to: 0...span))
+        let end = x(Self.clamp(element.start + element.length, to: 0...span))
         return CGRect(x: start, y: rowY(row), width: max(2, end - start), height: Self.rowHeight)
     }
 

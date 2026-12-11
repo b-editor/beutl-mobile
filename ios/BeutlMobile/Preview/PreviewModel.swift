@@ -257,7 +257,7 @@ final class PreviewModel {
 
     /// Seeks to where an element of the timeline starts; one that starts before the scene seeks to its start.
     func seek(toElement element: RemoteTimelineElement) async {
-        await seek(to: max(0, element.start))
+        await seek(to: element.start.isFinite ? max(0, element.start) : 0)
     }
 
     private func act(_ action: @Sendable (any PreviewSource) async throws -> RemotePlaybackState) async {

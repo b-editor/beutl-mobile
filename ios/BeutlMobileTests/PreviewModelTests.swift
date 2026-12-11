@@ -703,6 +703,18 @@ struct PreviewTimelineTests {
         #expect(fit.contentSize.height == TimelineOverviewLayout.height(rows: 2))
     }
 
+    @Test func clampsNumbersADesktopShouldNeverSend() {
+        var overview = StubPreviewSource.overview()
+        overview.duration = .infinity
+        overview.tracks[0].elements[0].length = .nan
+        overview.tracks[1].elements[1].start = 1e300
+        let layout = TimelineOverviewLayout(overview: overview, viewportWidth: 216)
+        #expect(layout.span == TimelineOverviewLayout.maxDuration)
+        #expect(layout.contentSize.width.isFinite)
+        #expect(layout.frame(of: overview.tracks[1].elements[1], row: 1).minX.isFinite)
+        #expect(layout.tickStep() == 7200)
+    }
+
     @Test func notesHowManyElementsAreShownWhenSomeWereLeftOut() {
         #expect(PreviewModel.truncationNote(StubPreviewSource.overview()) == nil)
         let note = PreviewModel.truncationNote(StubPreviewSource.overview(elementCount: 1200))
