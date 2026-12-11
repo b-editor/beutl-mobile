@@ -54,6 +54,8 @@ jobs:
           keychain_password="$(uuidgen)"
           certificate="$RUNNER_TEMP/distribution.p12"
           profile="$RUNNER_TEMP/appstore.mobileprovision"
+          # Registered first, so the clean-up step deletes the keychain even if a later command fails.
+          echo "KEYCHAIN=$keychain" >> "$GITHUB_ENV"
 
           echo -n "$IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64" | base64 --decode -o "$certificate"
           echo -n "$IOS_APPSTORE_PROFILE_BASE64" | base64 --decode -o "$profile"
@@ -70,7 +72,6 @@ jobs:
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           cp "$profile" "$HOME/Library/MobileDevice/Provisioning Profiles/$profile_uuid.mobileprovision"
           echo "PROFILE_UUID=$profile_uuid" >> "$GITHUB_ENV"
-          echo "KEYCHAIN=$keychain" >> "$GITHUB_ENV"
 
       - name: Archive
         working-directory: ios
@@ -110,7 +111,8 @@ jobs:
           plutil -insert teamID -string "$APPLE_TEAM_ID" "$options"
           plutil -insert manageAppVersionAndBuildNumber -bool NO "$options"
           plutil -insert provisioningProfiles -dictionary "$options"
-          plutil -insert "provisioningProfiles.$BUNDLE_ID" -string "$PROFILE_UUID" "$options"
+          # PlistBuddy paths split on ":" only, so the dots in the bundle ID stay one key.
+          /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:$BUNDLE_ID string $PROFILE_UUID" "$options"
 
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/BeutlMobile.xcarchive" \

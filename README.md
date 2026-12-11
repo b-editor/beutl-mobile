@@ -3,12 +3,15 @@
 A phone and tablet app that remotely controls the agent in [Beutl](https://github.com/b-editor/beutl), the video
 editor, running on your desktop.
 
+**Status:** early development. The app builds and opens a placeholder screen; the features below are planned and
+tracked in the [project](https://github.com/orgs/b-editor/projects/14).
+
 - **Projects:** the first screen lists the projects on the paired desktop.
 - **Agent:** opening a project shows the agent conversation over a blurred live frame of the project, so you can ask
   for edits from your phone and see them happen.
 - **Preview:** swipe to the full live preview of the project. On iPad, the agent and the preview sit side by side.
 
-The app pairs with a desktop through your Beutl account: sign in with the same account on both, then approve the
+The app will pair with a desktop through your Beutl account: sign in with the same account on both, then approve the
 phone in Beutl on the desktop. The desktop side and the protocol are tracked in
 [b-editor/beutl#5521](https://github.com/b-editor/beutl/issues/5521); the protocol is specified in
 [`docs/remote-control/README.md`](https://github.com/b-editor/beutl/blob/main/docs/remote-control/README.md).
