@@ -112,11 +112,19 @@ enum FakeSourceError: Error {
 extension FakeProjectListSource {
     /// Projects like the ones a desktop lists, edited relative to `now`.
     static func sample(now: Date = .now) -> FakeProjectListSource {
+        let hues: [String: Double] = [
+            "launch-teaser": 0.62, "travel-vlog": 0.05, "podcast-ep12": 0.78, "product-demo": 0.48,
+        ]
+        return FakeProjectListSource(projects: sampleProjects(now: now), thumbnailHues: hues)
+    }
+
+    /// The projects of ``sample(now:)``.
+    static func sampleProjects(now: Date = .now) -> [RemoteProject] {
         func ago(_ minutes: Double) -> String {
             now.addingTimeInterval(-minutes * 60).formatted(.iso8601)
         }
         let hd = RemoteSceneSummary(width: 1920, height: 1080, frameRate: "30/1", duration: 83)
-        let projects = [
+        return [
             RemoteProject(
                 id: "launch-teaser", name: "Launch Teaser", path: "/Users/me/Beutl/Launch Teaser/Launch Teaser.bep",
                 isMissing: false, threadCount: 3, unreadThreadCount: 1, agentState: .working, isOpen: true,
@@ -147,9 +155,5 @@ extension FakeProjectListSource {
                 scene: RemoteSceneSummary(width: 1280, height: 720, frameRate: "24000/1001", duration: 3725),
                 thumbnailVersion: nil),
         ]
-        let hues: [String: Double] = [
-            "launch-teaser": 0.62, "travel-vlog": 0.05, "podcast-ep12": 0.78, "product-demo": 0.48,
-        ]
-        return FakeProjectListSource(projects: projects, thumbnailHues: hues)
     }
 }

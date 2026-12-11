@@ -43,6 +43,8 @@ protocol RemoteControlStatus: AnyObject {
     func setActive(_ isActive: Bool)
     /// The project list of a desktop, over its connection. Ask for the desktop picked with ``connect(toHost:)``.
     func projectSource(forHost fingerprint: String?) -> any ProjectListSource
+    /// The agent threads of a desktop's projects, over the same connection as its project list.
+    func agentSource(forHost fingerprint: String?) -> any AgentSource
 }
 
 /// A ``RemoteControlStatus`` driven by hand.
@@ -55,15 +57,17 @@ final class FakeRemoteControlStatus: RemoteControlStatus {
     private(set) var connectedHost: String?
     private(set) var isActive = false
     @ObservationIgnored let projects: any ProjectListSource
+    @ObservationIgnored let agent: any AgentSource
 
     init(
         onlinePeers: [RelayPeer] = [], deviceFingerprint: String? = nil, states: [String: HostControlState] = [:],
-        projects: any ProjectListSource = EmptyProjectListSource()
+        projects: any ProjectListSource = EmptyProjectListSource(), agent: any AgentSource = EmptyAgentSource()
     ) {
         self.onlinePeers = onlinePeers
         self.deviceFingerprint = deviceFingerprint
         self.states = states
         self.projects = projects
+        self.agent = agent
     }
 
     func controlState(forHost fingerprint: String) -> HostControlState {
@@ -83,5 +87,10 @@ final class FakeRemoteControlStatus: RemoteControlStatus {
     /// The same made-up projects for every desktop.
     func projectSource(forHost fingerprint: String?) -> any ProjectListSource {
         projects
+    }
+
+    /// The same made-up threads for every desktop.
+    func agentSource(forHost fingerprint: String?) -> any AgentSource {
+        agent
     }
 }

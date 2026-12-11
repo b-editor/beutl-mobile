@@ -14,7 +14,9 @@ struct RootView: View {
                 // outside it, in a container (a Group would hand its modifiers to the list), so a change of desktop
                 // cannot cancel that.
                 ZStack {
-                    ProjectListView(source: hosts.status.projectSource(forHost: host))
+                    ProjectListView(
+                        source: hosts.status.projectSource(forHost: host),
+                        agent: hosts.status.agentSource(forHost: host))
                         .id(host)
                 }
                 .task {

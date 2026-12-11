@@ -12,9 +12,14 @@ Schema 2020-12 document whose types all live under `$defs`. It uses three shapes
 - an `enum` of strings, which becomes a String-backed Swift enum.
 
 A property whose schema is `true` (or has no `type`) can hold any JSON value and
-becomes `JSONValue`. An inline object
-that repeats a definition (descriptions aside) takes that definition's type. Only the standard library is used, so the script runs on any
-machine with Python 3.9 or later. The output is deterministic: running it twice on
+becomes `JSONValue`. An inline object that repeats a definition (descriptions aside)
+takes that definition's type; any other inline object with properties becomes a struct
+of its own, named after the definition and the property (`AgentPlanUpdatedStep` for the
+items of `AgentPlanUpdated.steps`), shared by every inline object of the same shape.
+`["string", "integer"]` is how .NET writes a 64-bit integer that may arrive as a string;
+it becomes `ProtocolInteger`, which reads both; `["string", "number"]` likewise becomes
+`ProtocolNumber`. Only the standard library is used, so
+the script runs on any machine with Python 3.9 or later. The output is deterministic: running it twice on
 the same schema gives the same bytes.
 """
 
@@ -55,6 +60,20 @@ def camel_case(value: str) -> str:
     return identifier(name)
 
 
+def pascal_case(value: str) -> str:
+    name = camel_case(value).strip("`")
+    return name[0].upper() + name[1:]
+
+
+def singular(name: str) -> str:
+    """The name for one item of a list property: `Steps` -> `Step`, `Changes` -> `Change`."""
+    if name.endswith("ies"):
+        return name[:-3] + "y"
+    if name.endswith("s") and not name.endswith("ss"):
+        return name[:-1]
+    return name + "Item"
+
+
 def doc_comment(description: str | None, indent: str) -> list[str]:
     if not description:
         return []
@@ -90,12 +109,16 @@ class Generator:
         self.description = schema.get("description", "")
         self.commit = commit
         self.lines: list[str] = []
+        # Inline object types: (name, schema) waiting to be emitted, and the name each
+        # shape (descriptions aside) was given.
+        self.pending: list[tuple[str, dict]] = []
+        self.inline_names: dict[str, str] = {}
 
     def emit(self, line: str = "") -> None:
         self.lines.append(line)
 
     # Maps a property schema to a Swift type; `nullable` tells whether null is allowed.
-    def swift_type(self, schema) -> tuple[str, bool]:
+    def swift_type(self, schema, hint: str) -> tuple[str, bool]:
         if schema is True or (isinstance(schema, dict) and not schema.get("type") and "$ref" not in schema
                                and "enum" not in schema and "const" not in schema):
             return "JSONValue", False
@@ -108,6 +131,10 @@ class Generator:
         if isinstance(kind, list):
             nullable = "null" in kind
             rest = [k for k in kind if k != "null"]
+            if sorted(rest) == ["integer", "string"]:
+                return "ProtocolInteger", nullable
+            if sorted(rest) == ["number", "string"]:
+                return "ProtocolNumber", nullable
             if len(rest) != 1:
                 raise SchemaError(f"unsupported type union {kind!r}")
             kind = rest[0]
@@ -120,7 +147,7 @@ class Generator:
         if kind == "boolean":
             return "Bool", nullable
         if kind == "array":
-            item, item_nullable = self.swift_type(schema.get("items", True))
+            item, item_nullable = self.swift_type(schema.get("items", True), singular(hint))
             return f"[{item}{'?' if item_nullable else ''}]", nullable
         if kind == "object":
             # The schema writer inlines some definitions where they are used (an array
@@ -128,8 +155,21 @@ class Generator:
             match = self.matching_def(schema)
             if match:
                 return match, nullable
+            if "properties" in schema:
+                return self.inline_type(schema, hint), nullable
             return "[String: JSONValue]", nullable
         raise SchemaError(f"unsupported type {kind!r}")
+
+    # The struct for an inline object, emitted after the definition that uses it.
+    def inline_type(self, schema: dict, name: str) -> str:
+        shape = json.dumps(strip_descriptions({k: v for k, v in schema.items() if k != "default"}), sort_keys=True)
+        if shape in self.inline_names:
+            return self.inline_names[shape]
+        if name in self.defs or name in self.inline_names.values():
+            raise SchemaError(f"inline type name {name} is taken")
+        self.inline_names[shape] = name
+        self.pending.append((name, schema))
+        return name
 
     # The name of the object definition that an inline object schema repeats, ignoring
     # descriptions, or None.
@@ -167,6 +207,10 @@ class Generator:
                 self.emit_struct(name, schema)
             else:
                 raise SchemaError(f"unsupported definition {name}")
+            while self.pending:
+                inline_name, inline_schema = self.pending.pop(0)
+                self.emit()
+                self.emit_struct(inline_name, inline_schema)
         return "\n".join(self.lines) + "\n"
 
     def emit_support(self) -> None:
@@ -223,6 +267,60 @@ struct ProtocolTypeMismatch: Error, Hashable, Sendable {
     let actual: String
 }
 
+/// A 64-bit integer that .NET may write as a JSON number or as a string of digits.
+struct ProtocolInteger: Codable, Hashable, Sendable, ExpressibleByIntegerLiteral {
+    var value: Int64
+
+    init(_ value: Int64) {
+        self.value = value
+    }
+
+    init(integerLiteral value: Int64) {
+        self.value = value
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let value = try? container.decode(Int64.self) {
+            self.value = value
+        } else if let text = try? container.decode(String.self), let value = Int64(text) {
+            self.value = value
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Not an integer.")
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(value)
+    }
+}
+
+/// A number that .NET may write as a JSON number or as a string (a `double` or `decimal`).
+struct ProtocolNumber: Codable, Hashable, Sendable {
+    var value: Double
+
+    init(_ value: Double) {
+        self.value = value
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let value = try? container.decode(Double.self) {
+            self.value = value
+        } else if let text = try? container.decode(String.self), let value = Double(text) {
+            self.value = value
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Not a number.")
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(value)
+    }
+}
+
 private enum ProtocolDiscriminatorKey: String, CodingKey {
     case type
 }""")
@@ -235,7 +333,7 @@ private enum ProtocolDiscriminatorKey: String, CodingKey {
         for prop_name, prop in props.items():
             if prop_name == DISCRIMINATOR and wire_type is not None:
                 continue
-            swift, nullable = self.swift_type(prop)
+            swift, nullable = self.swift_type(prop, name + pascal_case(prop_name))
             optional = nullable or prop_name not in required
             fields.append((prop_name, identifier(prop_name), swift, optional,
                            prop.get("description") if isinstance(prop, dict) else None))
@@ -326,7 +424,40 @@ private enum ProtocolDiscriminatorKey: String, CodingKey {
             self.emit(f"        case .{case}(let value): try value.encode(to: encoder)")
         self.emit("        }")
         self.emit("    }")
+        # A member every option has, with the same type, reads straight off the union.
+        for prop_name, swift, optional, description in self.shared_members(name, [t for _, t in cases]):
+            ident = identifier(prop_name)
+            self.emit()
+            for line in doc_comment(description, "    "):
+                self.emit(line)
+            self.emit(f"    var {ident}: {swift}{'?' if optional else ''} {{")
+            self.emit("        switch self {")
+            for case, _ in cases:
+                self.emit(f"        case .{case}(let value): value.{ident}")
+            self.emit("        }")
+            self.emit("    }")
         self.emit("}")
+
+    # The members (other than the discriminator) that every target object has with the same Swift type.
+    def shared_members(self, name: str, targets: list[str]) -> list[tuple[str, str, bool, str | None]]:
+        def members(target: str) -> dict:
+            schema = self.defs[target]
+            required = set(schema.get("required", []))
+            result = {}
+            for prop_name, prop in schema.get("properties", {}).items():
+                if prop_name == DISCRIMINATOR:
+                    continue
+                swift, nullable = self.swift_type(prop, target + pascal_case(prop_name))
+                description = prop.get("description") if isinstance(prop, dict) else None
+                result[prop_name] = (swift, nullable or prop_name not in required, description)
+            return result
+
+        all_members = [members(t) for t in targets]
+        shared = []
+        for prop_name, (swift, optional, description) in all_members[0].items():
+            if all(m.get(prop_name, (None, None, None))[:2] == (swift, optional) for m in all_members[1:]):
+                shared.append((prop_name, swift, optional, description))
+        return shared
 
     def emit_string_enum(self, name: str, schema: dict) -> None:
         values = schema["enum"]

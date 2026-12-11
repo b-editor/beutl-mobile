@@ -6,13 +6,22 @@ import SwiftUI
 /// recent ones. One column on a phone, more on an iPad.
 struct ProjectListView: View {
     @State private var model: ProjectListModel
+    @State private var path = NavigationPath()
+    private let agent: any AgentSource
 
-    init(source: any ProjectListSource) {
+    init(source: any ProjectListSource, agent: any AgentSource = EmptyAgentSource()) {
         _model = State(initialValue: ProjectListModel(source: source))
+        self.agent = agent
+        if let route = FakeData.openRoute {
+            var path = NavigationPath()
+            path.append(ProjectRoute(id: route.project))
+            if let thread = route.thread { path.append(AgentThreadRoute(threadId: thread)) }
+            _path = State(initialValue: path)
+        }
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(BeutlTheme.background)
@@ -24,7 +33,17 @@ struct ProjectListView: View {
                 .searchable(text: $model.searchText, prompt: "Search projects")
                 .navigationDestination(for: ProjectRoute.self) { route in
                     if let project = model.projects[route.id] {
-                        AgentPlaceholderView(project: project)
+                        AgentProjectView(
+                            project: project, source: agent,
+                            backdrop: ThumbnailBackdropSource(
+                                thumbnails: model.thumbnails, projectId: project.id,
+                                version: project.thumbnailVersion))
+                    } else if model.loadState == .loading {
+                        ProgressView()
+                    } else {
+                        ContentUnavailableView(
+                            "Project Not Available", systemImage: "questionmark.folder",
+                            description: Text("The desktop no longer lists this project."))
                     }
                 }
         }
@@ -129,7 +148,7 @@ private struct SectionHeader: View {
 
 #Preview {
     let (account, hosts) = FakeData.make()
-    ProjectListView(source: FakeProjectListSource.sample())
+    ProjectListView(source: FakeProjectListSource.sample(), agent: FakeAgentSource.sample())
         .environment(account)
         .environment(hosts)
         .preferredColorScheme(.dark)
