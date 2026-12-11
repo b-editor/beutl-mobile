@@ -200,6 +200,8 @@ actor RemoteAgentSource: AgentSource {
     private func waitUntilConnected() async throws {
         for await state in connection.states() {
             if case .connected = state { return }
+            // A refused phone stays refused until the connection starts again, so the screen shows it.
+            if case .rejected(let reason) = state { throw RemoteRejectedError(reason: reason) }
         }
         try Task.checkCancellation()
         throw RemoteNotConnectedError()

@@ -258,6 +258,36 @@ struct RemoteHostConnectionTests {
         await relayClient.setActive(false)
     }
 
+    @Test func agentRequestsEndWhenTheDesktopRefuses() async throws {
+        let relayClient = makeRelay()
+        await relayClient.setActive(true)
+        await host.set(reject: .untrusted)
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let connection = await makeConnection(relayClient)
+        await connection.start()
+        try await eventually("rejected") { connection.state == .rejected(.untrusted) }
+
+        let source = RemoteAgentSource(connection: connection)
+        let error = await withTaskGroup(of: (any Error)?.self) { group in
+            group.addTask {
+                do {
+                    _ = try await source.openProject(id: "p")
+                    return nil
+                } catch {
+                    return error
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(2))
+                return TimedOut(description: "The open still waits.")
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? nil
+        }
+        #expect(error as? RemoteRejectedError == RemoteRejectedError(reason: .untrusted))
+        await relayClient.setActive(false)
+    }
+
     @Test func waitsForTheRelay() async throws {
         let relayClient = makeRelay()
         let connection = await makeConnection(relayClient)

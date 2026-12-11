@@ -38,6 +38,13 @@ struct AgentThreadModelTests {
         #expect(condition())
     }
 
+    private func waitForRequests(_ source: FakeAgentSource, _ count: Int) async {
+        for _ in 0..<500 where await source.historyRequests.count < count {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await source.historyRequests.count >= count)
+    }
+
     /// The rows as short strings, a turn's work in brackets.
     private func texts(_ model: AgentThreadModel) -> [String] {
         model.timeline.rows.map { row in
@@ -338,6 +345,147 @@ struct AgentThreadModelTests {
         #expect(entries.count == 1)
         #expect(entries.first?.event.turnId == "t1")
     }
+
+    @Test func showsALiveFailureOverTheHistory() async {
+        let source = source(Self.turns(2))
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory }
+        defer { task.cancel() }
+
+        model.handle(.failed("The thread is not in the project."))
+        #expect(model.loadState == .loaded)
+        #expect(model.liveError == "The thread is not in the project.")
+    }
+
+    @Test func forgetsLiveTurnsOfAnEarlierVisit() async {
+        let source = source(Self.turns(2))
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let first = await start(model) { model.transcript.hasHistory }
+        await source.send(Self.turn("t3", minute: 9).user("next").events, projectId: Self.project, threadId: Self.thread)
+        await waitUntil { model.transcript.turns.count == 3 }
+        first.cancel()
+        await first.value
+
+        // While the screen was away, t3 ended and t4 started.
+        await source.store(Self.turn("t3", minute: 9.5).message("answer").completed().events
+            + Self.turn("t4", minute: 10).user("later").events, projectId: Self.project, threadId: Self.thread)
+        let second = await start(model) { self.texts(model).contains("reply:answer") }
+        defer { second.cancel() }
+        #expect(model.transcript.turns.map(\.id) == ["t1", "t2", "t3", "t4"])
+    }
+
+    @Test func triesAFailedCatchUpAgain() async {
+        let source = source(Self.turns(2))
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory }
+        defer { task.cancel() }
+
+        await source.setHistoryError(RemoteNotConnectedError())
+        // t3 comes only from the catch-up: the new subscription brings the latest turn, t4.
+        await source.store(Self.turn("t3", minute: 9).user("q3").message("a3").completed().events
+            + Self.turn("t4", minute: 10).user("q4").events, projectId: Self.project, threadId: Self.thread)
+        await source.sendResync(projectId: Self.project)
+        await waitForRequests(source, 2)
+        await source.setHistoryError(nil)
+        // The retry comes two seconds later.
+        for _ in 0..<100 where !texts(model).contains("reply:a3") { try? await Task.sleep(for: .milliseconds(50)) }
+        #expect(texts(model).contains("reply:a3"))
+        #expect(model.transcript.turns.map(\.id) == ["t1", "t2", "t3", "t4"])
+    }
+
+    @Test func stopsCatchingUpWhenTheThreadIsLeft() async {
+        let source = source(Self.turns(2))
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory }
+
+        await source.setHistoryError(RemoteNotConnectedError())
+        await source.sendResync(projectId: Self.project)
+        await waitForRequests(source, 2)
+        task.cancel()
+        await task.value
+        let requests = await source.historyRequests.count
+        // Past the two seconds a retry waits.
+        try? await Task.sleep(for: .seconds(2.5))
+        let after = await source.historyRequests.count
+        #expect(after == requests)
+    }
+
+    @Test func catchesUpPastATurnTheNewSubscriptionReplaced() async {
+        let long = Self.turn("t12", minute: 12).user("long")
+        for index in 0..<10 { long.toolStarted("c\(index)", "tool\(index)").toolCompleted("c\(index)", output: "ok") }
+        long.message("done").completed()
+        let source = source(Self.turns(11) + long.events)
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory }
+        defer { task.cancel() }
+        #expect(model.transcript.turns.map(\.id) == (3...12).map { "t\($0)" })
+
+        // t12 got one more message, and the newest page now holds only t12 and the end of t11. The new
+        // subscription replaces t12, so the catch-up reads on until a turn it did not replace.
+        await source.store(Self.turn("t12", minute: 13).message("late").events,
+                           projectId: Self.project, threadId: Self.thread)
+        await source.setMaxPageEvents(long.events.count + 2)
+        await source.sendResync(projectId: Self.project)
+        await waitForRequests(source, 3)
+        await waitUntil { model.transcript.turns.last?.events.count == long.events.count + 1 }
+        #expect(model.transcript.turns.map(\.id) == (3...12).map { "t\($0)" })
+    }
+
+    @Test func theFakeFollowsTheTurnsItStores() async {
+        let source = source(Self.turn("t1").user("go").events, running: true)
+        await source.store(Self.turn("t1", minute: 1).completed().events, projectId: Self.project, threadId: Self.thread)
+        let updates = await source.subscribe(projectId: Self.project, threadId: Self.thread)
+        for await update in updates {
+            guard case .subscribed(let result) = update else { continue }
+            #expect(!result.isRunning)
+            break
+        }
+    }
+
+    // MARK: Row IDs and tool rows
+
+    private static func entries(_ turn: FakeTurn, cut: Set<Int> = []) -> [RemoteTimelineEntry] {
+        turn.events.enumerated().map { RemoteTimelineEntry(event: $1, isCut: cut.contains($0) ? true : nil) }
+    }
+
+    private static func tools(_ timeline: AgentTimeline) -> [AgentToolCall] {
+        timeline.rows.flatMap { row -> [AgentToolCall] in
+            guard case .work(let section) = row else { return [] }
+            return section.entries.compactMap { if case .tool(let call) = $0 { call } else { nil } }
+        }
+    }
+
+    @Test func keepsRowIdsWhenOlderTurnsComeIn() {
+        let older = Self.turn("t1").user("one").toolStarted("c0", "Read").toolCompleted("c0", output: "ok")
+            .message("a").completed()
+        let newer = Self.turn("t2", minute: 1).user("two").toolStarted("c1", "Bash")
+        let alone = AgentTimeline.build([AgentTurn(turnId: "t2", events: Self.entries(newer))], isRunning: true)
+        let both = AgentTimeline.build([
+            AgentTurn(turnId: "t1", events: Self.entries(older)),
+            AgentTurn(turnId: "t2", events: Self.entries(newer)),
+        ], isRunning: true)
+        #expect(Self.tools(alone).last?.id == Self.tools(both).last?.id)
+        #expect(alone.rows.map(\.id).suffix(2) == both.rows.map(\.id).suffix(2))
+    }
+
+    @Test func keepsACutUpdateMarkedCut() {
+        let turn = Self.turn("t1").user("go").toolStarted("c1", "Bash").toolUpdated("c1", "long output")
+        // Only the update was cut.
+        let timeline = AgentTimeline.build(
+            [AgentTurn(turnId: "t1", events: Self.entries(turn, cut: [turn.events.count - 1]))], isRunning: true)
+        #expect(Self.tools(timeline).first?.isCut == true)
+    }
+
+    @Test func stopsToolsOfATurnWhoseStartIsOnAnEarlierPage() {
+        // The page starts inside t1, after its start, and t2 runs now.
+        let earlier = Self.turn("t1").toolStarted("c1", "Bash").completed()
+        let running = Self.turn("t2", minute: 1).user("next")
+        let timeline = AgentTimeline.build([
+            AgentTurn(turnId: "t1", events: Self.entries(earlier)),
+            AgentTurn(turnId: "t2", events: Self.entries(running)),
+        ], isRunning: true)
+        #expect(Self.tools(timeline).first?.status == .cancelled)
+    }
 }
 
 @MainActor
@@ -375,6 +523,17 @@ struct AgentProjectModelTests {
         let closes = await source.closeCount
         #expect(closes == 1)
     }
+
+    @Test func opensTheProjectAgainToRefresh() async {
+        let source = FakeAgentSource.sample()
+        let model = AgentProjectModel(projectId: "launch-teaser", source: source)
+        await model.open()
+        // After a new session the desktop needs the project opened again.
+        await model.refreshThreads()
+        let opens = await source.openCount
+        #expect(opens == 2)
+        #expect(model.loadState == .loaded)
+    }
 }
 
 struct MarkdownBlockTests {
@@ -407,6 +566,18 @@ struct MarkdownBlockTests {
 
     @Test func keepsAnUnclosedFenceAsCode() {
         #expect(MarkdownBlock.parse("```\nwriting") == [.code(language: nil, text: "writing")])
+    }
+
+    @Test func readsCRLFLineBreaks() {
+        #expect(MarkdownBlock.parse("# Title\r\nline\r\n- item") == [
+            .heading(level: 1, text: "Title"), .paragraph("line"), .listItem(marker: "•", text: "item", indent: 0),
+        ])
+    }
+
+    @Test func closesAFenceOnlyWithOneAsLong() {
+        #expect(MarkdownBlock.parse("````md\n```\ninner\n```\n````") == [
+            .code(language: "md", text: "```\ninner\n```"),
+        ])
     }
 }
 
