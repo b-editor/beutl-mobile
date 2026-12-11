@@ -24,11 +24,13 @@ enum MarkdownBlock: Equatable, Sendable {
             }
         }
 
-        for rawLine in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+        let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        for rawLine in normalized.split(separator: "\n", omittingEmptySubsequences: false) {
             let line = String(rawLine)
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if var open = code {
-                if trimmed.hasPrefix(open.fence) {
+                // A fence closes with at least as many of the same character and nothing after them.
+                if trimmed.hasPrefix(open.fence), trimmed.allSatisfy({ $0 == open.fence.first }) {
                     blocks.append(.code(language: open.language, text: open.lines.joined(separator: "\n")))
                     code = nil
                 } else {
@@ -39,8 +41,8 @@ enum MarkdownBlock: Equatable, Sendable {
             }
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
                 flush()
-                let fence = String(trimmed.prefix(3))
-                let language = trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces)
+                let fence = String(trimmed.prefix { $0 == trimmed.first })
+                let language = trimmed.dropFirst(fence.count).trimmingCharacters(in: .whitespaces)
                 code = (language.isEmpty ? nil : language, fence, [])
                 continue
             }

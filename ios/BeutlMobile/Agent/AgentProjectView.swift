@@ -5,13 +5,14 @@ import SwiftUI
 struct AgentProjectView: View {
     let project: RemoteProject
     @State private var model: AgentProjectModel
-    @State private var backdrop: any AgentBackdropSource
+    /// Not state: the list hands over a new source when the project's thumbnail version changes.
+    private let backdrop: any AgentBackdropSource
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     init(project: RemoteProject, source: any AgentSource, backdrop: any AgentBackdropSource) {
         self.project = project
         _model = State(initialValue: AgentProjectModel(projectId: project.id, source: source))
-        _backdrop = State(initialValue: backdrop)
+        self.backdrop = backdrop
     }
 
     var body: some View {

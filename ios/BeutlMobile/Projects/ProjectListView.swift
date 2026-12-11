@@ -38,8 +38,12 @@ struct ProjectListView: View {
                             backdrop: ThumbnailBackdropSource(
                                 thumbnails: model.thumbnails, projectId: project.id,
                                 version: project.thumbnailVersion))
-                    } else {
+                    } else if model.loadState == .loading {
                         ProgressView()
+                    } else {
+                        ContentUnavailableView(
+                            "Project Not Available", systemImage: "questionmark.folder",
+                            description: Text("The desktop no longer lists this project."))
                     }
                 }
         }

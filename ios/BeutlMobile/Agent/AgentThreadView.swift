@@ -114,7 +114,9 @@ struct AgentThreadView: View {
                     .padding(.horizontal, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
-                if !model.canAct {
+                if let error = model.liveError {
+                    StatusCapsule(text: LocalizedStringKey(error), symbol: "exclamationmark.triangle")
+                } else if !model.canAct {
                     StatusCapsule(text: "Replying from the phone comes in a later update")
                 }
                 AgentComposer(model: model, modelName: model.timeline.model ?? threadModelName,
@@ -157,9 +159,10 @@ private struct LoadEarlierButton: View {
 /// A glass capsule above the composer that says something about the thread.
 private struct StatusCapsule: View {
     let text: LocalizedStringKey
+    var symbol = "desktopcomputer"
 
     var body: some View {
-        Label(text, systemImage: "desktopcomputer")
+        Label(text, systemImage: symbol)
             .font(.footnote.weight(.medium))
             .foregroundStyle(AgentPalette.muted)
             .padding(.horizontal, 16)

@@ -33,6 +33,10 @@ final class AgentThreadModel {
     @ObservationIgnored private var live: Set<String> = []
     /// Bumps on each resync, so an older one's pages are dropped.
     @ObservationIgnored private var generation = 0
+    /// The resync under way, cancelled by the next one and when the thread is left.
+    @ObservationIgnored private var resyncTask: Task<Void, Never>?
+    /// Why live updates stopped while the history stays on screen, such as a thread the desktop no longer has.
+    private(set) var liveError: String?
 
     init(projectId: String, threadId: String, source: any AgentSource, maxResyncPages: Int = 20) {
         self.projectId = projectId
@@ -49,9 +53,16 @@ final class AgentThreadModel {
     /// Subscribes, loads the newest history and applies live events until the task is cancelled (which
     /// unsubscribes).
     func run() async {
+        // A model kept from an earlier visit starts its subscription afresh: turns it marked live then are history now.
+        live = []
+        liveError = nil
+        generation += 1
         let updates = await source.subscribe(projectId: projectId, threadId: threadId)
         let history = Task { await self.loadNewest(generation: self.generation) }
-        defer { history.cancel() }
+        defer {
+            history.cancel()
+            resyncTask?.cancel()
+        }
         for await update in updates {
             handle(update)
         }
@@ -61,6 +72,7 @@ final class AgentThreadModel {
     func handle(_ update: AgentThreadUpdate) {
         switch update {
         case .subscribed(let result):
+            liveError = nil
             isRunning = result.isRunning
             refresh()
         case .events(let batch):
@@ -77,9 +89,10 @@ final class AgentThreadModel {
             live = []
             generation += 1
             let generation = generation
-            Task { await self.resync(generation: generation) }
+            resyncTask?.cancel()
+            resyncTask = Task { await self.resync(generation: generation) }
         case .failed(let message):
-            if transcript.turns.isEmpty { loadState = .failed(message) }
+            if transcript.turns.isEmpty { loadState = .failed(message) } else { liveError = message }
         }
     }
 
@@ -151,25 +164,40 @@ final class AgentThreadModel {
     /// page's first turn, which may be cut), then replaces the turns they hold.
     private func resync(generation: Int) async {
         let held = Set(transcript.turns.compactMap(\.turnId))
-        var pages: [RemoteThreadHistory] = []
-        var before: Int?
-        do {
-            while pages.count < maxResyncPages {
-                let page = try await source.history(projectId: projectId, threadId: threadId, before: before, maxTurns: nil)
-                guard generation == self.generation else { return }
-                pages.insert(page, at: 0)
-                let turns = AgentTranscript.group(pages.flatMap(\.events))
-                let reachesHeld = turns.dropFirst().contains { $0.turnId.map(held.contains) ?? false }
-                if reachesHeld || !page.hasMore { break }
-                before = page.start
+        for attempt in 0..<3 {
+            if attempt > 0 {
+                // A failed catch-up is tried again; the turns held stay on screen meanwhile.
+                try? await Task.sleep(for: .seconds(2 * attempt))
             }
-        } catch {
+            guard generation == self.generation, !Task.isCancelled else { return }
+            var pages: [RemoteThreadHistory] = []
+            var before: Int?
+            do {
+                while pages.count < maxResyncPages {
+                    let page = try await source.history(
+                        projectId: projectId, threadId: threadId, before: before, maxTurns: nil)
+                    guard generation == self.generation else { return }
+                    pages.insert(page, at: 0)
+                    // The same rule the merge anchors on: a held turn the new subscription has not replaced.
+                    let turns = AgentTranscript.group(pages.flatMap(\.events))
+                    let reachesHeld = turns.dropFirst().contains {
+                        $0.turnId.map { held.contains($0) && !live.contains($0) } ?? false
+                    }
+                    if reachesHeld || !page.hasMore { break }
+                    before = page.start
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                continue
+            }
+            guard generation == self.generation else { return }
+            transcript.merge(newest: pages, live: live)
+            loadState = .loaded
+            refresh()
             return
         }
-        guard generation == self.generation else { return }
-        transcript.merge(newest: pages, live: live)
-        loadState = .loaded
-        refresh()
+        liveError = String(localized: "Some earlier activity could not be loaded.")
     }
 
     private func refresh() {

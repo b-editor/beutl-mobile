@@ -28,6 +28,9 @@ actor RemoteAgentSource: AgentSource {
     nonisolated let connection: RemoteHostConnection
     nonisolated let commands: any AgentCommands
     private let retryDelay: Duration
+    /// Subscriptions open per thread. The desktop holds one per thread and session, so only the last one to end
+    /// unsubscribes: a thread screen that goes away must not end the one that replaced it.
+    private var subscriberCounts: [String: Int] = [:]
 
     init(
         connection: RemoteHostConnection, commands: any AgentCommands = UnavailableAgentCommands(),
@@ -101,6 +104,7 @@ actor RemoteAgentSource: AgentSource {
         ]
         let (stream, continuation) = AsyncStream.makeStream(of: AgentThreadUpdate.self)
         let params = RemoteThreadParams(projectId: projectId, threadId: threadId)
+        subscriberCounts[threadId, default: 0] += 1
         let consumer = Task {
             continuation.yield(await self.subscribeOnce(params))
             while let event = await events.next() {
@@ -119,11 +123,7 @@ actor RemoteAgentSource: AgentSource {
             for task in forwarders { task.cancel() }
             consumer.cancel()
             events.finish()
-            Task {
-                guard let body = try? JSONValue.encode(params),
-                      let session = await connection.session, await !session.isClosed else { return }
-                _ = try? await session.request(RemoteThreadMethods.unsubscribe, params: body)
-            }
+            Task { await self.endSubscription(params, connection: connection) }
         }
         return stream
     }
@@ -152,6 +152,15 @@ actor RemoteAgentSource: AgentSource {
             for task in tasks { task.cancel() }
         }
         return stream
+    }
+
+    private func endSubscription(_ params: RemoteThreadParams, connection: RemoteHostConnection) async {
+        subscriberCounts[params.threadId, default: 1] -= 1
+        guard subscriberCounts[params.threadId] == 0 else { return }
+        subscriberCounts[params.threadId] = nil
+        guard let body = try? JSONValue.encode(params),
+              let session = await connection.session, await !session.isClosed else { return }
+        _ = try? await session.request(RemoteThreadMethods.unsubscribe, params: body)
     }
 
     private enum Incoming: Sendable {

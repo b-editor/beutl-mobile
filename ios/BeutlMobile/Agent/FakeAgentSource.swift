@@ -117,6 +117,7 @@ actor FakeAgentSource: AgentSource {
     func send(_ events: [AgentTimelineEvent], projectId: String, threadId: String, isCut: Bool = false) {
         guard let index = threads[projectId]?.firstIndex(where: { $0.summary.id == threadId }) else { return }
         threads[projectId]?[index].events += events
+        updateRunning(events, projectId: projectId, index: index)
         let batch = RemoteThreadEvents(
             threadId: threadId, events: events.map { RemoteTimelineEntry(event: $0, isCut: isCut ? true : nil) })
         for subscriber in subscribers.values where subscriber.thread == threadId {
@@ -128,6 +129,18 @@ actor FakeAgentSource: AgentSource {
     func store(_ events: [AgentTimelineEvent], projectId: String, threadId: String) {
         guard let index = threads[projectId]?.firstIndex(where: { $0.summary.id == threadId }) else { return }
         threads[projectId]?[index].events += events
+        updateRunning(events, projectId: projectId, index: index)
+    }
+
+    /// Whether a turn runs follows the turn's own events, as on the desktop.
+    private func updateRunning(_ events: [AgentTimelineEvent], projectId: String, index: Int) {
+        for event in events {
+            switch event {
+            case .turnStarted: threads[projectId]?[index].isRunning = true
+            case .turnCompleted, .turnFailed, .turnCancelled: threads[projectId]?[index].isRunning = false
+            default: break
+            }
+        }
     }
 
     /// Acts as a desktop that started a new session: tells subscribers to resync and subscribes them again.

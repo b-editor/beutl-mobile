@@ -65,6 +65,6 @@ struct AgentBackdropView: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         // The host's thumbnail is at most 480 px wide; the blur hides that.
-        .task { await source.run(maxSize: 480) }
+        .task(id: ObjectIdentifier(source)) { await source.run(maxSize: 480) }
     }
 }

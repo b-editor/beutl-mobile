@@ -475,17 +475,20 @@ extension AgentTimeline {
         var phase: (turn: String?, activity: AgentActivity)?
         var model: String?
         var effort: String?
-        var counter = 0
+        /// Rows counted per turn, so a row keeps its ID (and whether it is open) when older turns come in before it.
+        var counters: [String: Int] = [:]
+        var currentTurn = "~"
 
         mutating func nextId(_ kind: String) -> String {
-            counter += 1
-            return "\(kind)/\(counter)"
+            counters[currentTurn, default: 0] += 1
+            return "\(kind)/\(currentTurn)/\(counters[currentTurn]!)"
         }
 
         // swiftlint:disable:next cyclomatic_complexity function_body_length
         mutating func apply(_ entry: RemoteTimelineEntry) {
             let event = entry.event
             let turn = event.turnId
+            currentTurn = turn ?? currentTurn
             let time = ProjectRow.parseDate(event.timestamp)
             // A thought ends when anything else of its turn comes.
             if case .reasoningDelta = event {} else { finishReasoning(turn, at: time) }
@@ -555,6 +558,7 @@ extension AgentTimeline {
             case .toolCallUpdated(let updated):
                 guard updated.parentToolCallId == nil else { return }
                 let id = tool(updated.toolCallId, turn: turn)
+                if entry.isCut == true { tools[id]?.0.isCut = true }
                 tools[id]?.0.status = AgentToolCall.Status(rawValue: updated.status) ?? .running
                 if let message = updated.message, !message.isEmpty { tools[id]?.0.output = message }
 
@@ -689,7 +693,7 @@ extension AgentTimeline {
                 {
                     messages[id]?.reply.isFinal = true
                     // The reply goes after the turn's work.
-                    if let index = items.firstIndex(where: { if case .message(id) = $0 { true } else { false } }) {
+                    if let index = items.lastIndex(where: { if case .message(id) = $0 { true } else { false } }) {
                         items.append(items.remove(at: index))
                     }
                 }
@@ -720,9 +724,10 @@ extension AgentTimeline {
             let time = ProjectRow.parseDate(event.timestamp)
             if headers[turn]?.duration == nil, headers[turn] != nil {
                 finishActivity(turn, at: time, durationMs: nil)
-                finishTools(turn, as: .cancelled)
                 replyCandidates[turn] = nil
             }
+            // Also in a turn whose page left out its start: nothing of an ended turn still runs.
+            finishTools(turn, as: .cancelled)
             finishReasoning(turn, at: time)
             // A request of a turn that ended is no longer waited on; the desktop drops it too.
             for (id, requestTurn) in permissionTurns where requestTurn == turn { permissions[id] = nil }

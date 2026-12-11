@@ -375,11 +375,23 @@ private struct ToolCallRow: View {
                     .font(.caption)
                     .foregroundStyle(AgentPalette.muted)
             }
+            if whole?.isComplete == false {
+                Text("Too large to send whole; parts are shortened.")
+                    .font(.caption)
+                    .foregroundStyle(AgentPalette.subtle)
+            }
         }
-        .task {
+        // Runs again when a call that is open becomes cut, as when it completes with a long output.
+        .task(id: call.isCut) {
             // A cut event lacks parts of its input or output; the whole call comes on request.
             guard call.isCut, whole == nil else { return }
-            do { whole = try await model.toolOutput(call.toolCallId) } catch { loadFailed = true }
+            loadFailed = false
+            do {
+                whole = try await model.toolOutput(call.toolCallId)
+            } catch is CancellationError {
+            } catch {
+                loadFailed = !Task.isCancelled
+            }
         }
     }
 }

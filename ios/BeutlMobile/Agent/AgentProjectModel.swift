@@ -65,13 +65,10 @@ final class AgentProjectModel {
         }
     }
 
+    /// Opens the project again, which also lists its threads. Opening is idempotent on the desktop (the phone joins
+    /// the loaded project), and a new session after `resumed: false` needs its own open to hold the project.
     func refreshThreads() async {
-        guard opened != nil else {
-            await open()
-            return
-        }
-        guard let list = try? await source.listThreads(projectId: projectId) else { return }
-        setThreads(list)
+        await open()
     }
 
     func threadModel(for threadId: String) -> AgentThreadModel {
