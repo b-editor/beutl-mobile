@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Beutl.RemoteControl lets this name see its internals. -->
+    <AssemblyName>Beutl.RemoteControl.Tests</AssemblyName>
+    <RootNamespace>Vectors</RootNamespace>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../src/Beutl.RemoteControl/Beutl.RemoteControl.csproj" />
+  </ItemGroup>
+</Project>

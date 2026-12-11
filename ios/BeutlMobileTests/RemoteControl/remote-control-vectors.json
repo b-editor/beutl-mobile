@@ -1,0 +1,102 @@
+{
+  "generator": "Beutl.RemoteControl at b-editor/beutl ead67b81e6c7330b837237e5f5b21ab7e0d9b508",
+  "note": "Byte strings are unpadded base64url. Frames and messages are the exact text the C# implementation writes.",
+  "keys": [
+    {
+      "privateKey": "OHtDwVXt1BGONfGnTB2_FfJploKclj8a2NRdCNZ7bwg",
+      "publicKey": "BLlzVSffnPq8jvqclint7FCG-KZbOumW55_0Gtk2INBzOv-M4xzis9PJnzt1mTYt0lJvVqvkHUPBgvrGFDbDgmA",
+      "fingerprint": "-n6gCdBHJ7hAmGT_MT0RYDrTXwSww8ql5UUgHHLHGCc",
+      "pkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgOHtDwVXt1BGONfGnTB2_FfJploKclj8a2NRdCNZ7bwihRANCAAS5c1Un35z6vI76nJYp7exQhvimWzrpluef9BrZNiDQczr_jOMc4rPTyZ87dZk2LdJSb1ar5B1DwYL6xhQ2w4Jg"
+    },
+    {
+      "privateKey": "rFSMRdbJYPb0zRuUHsb42CaIlJ4Urv2gRJmX6yF5X_s",
+      "publicKey": "BM1YVWMyyx6M7Z3cIZfyTshcl3TJQyYb-bkOr9rhByK2HYvhGrUuq2FZZxPKmrndFQOcaiJCq-LQghQsICVW9AQ",
+      "fingerprint": "mUWOrqE07BudY14PwnPx0QF5nrIIVnBUrzUOsmpXPkY",
+      "pkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrFSMRdbJYPb0zRuUHsb42CaIlJ4Urv2gRJmX6yF5X_uhRANCAATNWFVjMssejO2d3CGX8k7IXJd0yUMmG_m5Dq_a4Qcith2L4Rq1LqthWWcTypq53RUDnGoiQqvi0IIULCAlVvQE"
+    },
+    {
+      "privateKey": "_8m8viKYs1m2PJt0TImvowxyaM6J1zLPVkCiRyTbJW4",
+      "publicKey": "BBYvcTmyFArmCQKUHF7Ml4JZaj510Y5Q1ZpRKVNCxyAB0ICEFSmf3OJhAwVSMxWFxIdvF3cGIfa2sy01hnkOPS8",
+      "fingerprint": "KPm9ZlK588pm-HCbbA1sE2ReyQSwgamCSPi3cRlFA7c",
+      "pkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg_8m8viKYs1m2PJt0TImvowxyaM6J1zLPVkCiRyTbJW6hRANCAAQWL3E5shQK5gkClBxezJeCWWo-ddGOUNWaUSlTQscgAdCAhBUpn9ziYQMFUjMVhcSHbxd3BiH2trMtNYZ5Dj0v"
+    },
+    {
+      "privateKey": "q2OSu7DC131Uo-RGep_s4owkuTi-4FHMJivShu7Bamk",
+      "publicKey": "BGMPv5TTOXfFrbKkCyTApNddfYmkGX2QG-OMz0pUfn4WiFOcd-VqYtxwB1CMKIHBnT9x1gzJ2jIZHsEoyc-dYYo",
+      "fingerprint": "KiHxJBZgMDZwFBmRIyTW7MDs-E9xO2RepOq_wHStgVg",
+      "pkcs8": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgq2OSu7DC131Uo-RGep_s4owkuTi-4FHMJivShu7BammhRANCAARjD7-U0zl3xa2ypAskwKTXXX2JpBl9kBvjjM9KVH5-FohTnHflamLccAdQjCiBwZ0_cdYMydoyGR7BKMnPnWGK"
+    }
+  ],
+  "invalidPublicKeys": [
+    "BK7MGZukSnlOe0GO2VPe4YZ9QJKF-RGQ0yJ1Hga5szd4uKlUmTxsqo_jwATf8SUUxgxlC0gudI15Qi2kRyvYtxE",
+    "Aq7MGZukSnlOe0GO2VPe4YZ9QJKF-RGQ0yJ1Hga5szd4uKlUmTxsqo_jwATf8SUUxgxlC0gudI15Qi2kRyvYtxA",
+    "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "BP__________________________________________uKlUmTxsqo_jwATf8SUUxgxlC0gudI15Qi2kRyvYtxA",
+    "BK7MGZukSnlOe0GO2VPe4YZ9QJKF-RGQ0yJ1Hga5szd4uKlUmTxsqo_jwATf8SUUxgxlC0gudI15Qi2kRyvYtxAA",
+    "BK7MGZukSnlOe0GO2VPe4YZ9QJKF-RGQ0yJ1Hga5szd4uKlUmTxsqo_jwATf8SUUxgxlC0gudI15Qi2kRyvYtx",
+    "BK7MGZukSn+Oe0GO2VPe4YZ9QJKF-RGQ0yJ1Hga5szd4uK+UmTxsqo_jwATf8SUUxgx+C0gudI15Qi2kRyvYtxA"
+  ],
+  "handshake": {
+    "clientStatic": {
+      "privateKey": "nDhG3vTPpvfEe18CsQLI3a-sYV9pX-Y4Yaaae-6B5JU",
+      "publicKey": "BHr4xdMTySrvx9NNpfzEQTYGsvC_ZsG9um2bAvYbT7pSTApbayvSPfb0CiDbg1d-LPmv9xnnkz_1sbcT7MpUzvA",
+      "fingerprint": "Mwrk0GpgPEiFaPh0KKYtiU5H3BBQ3FQPGMw0R3Hq9iE"
+    },
+    "hostStatic": {
+      "privateKey": "DZZJE14wv-BclQY8ZGtpSWCJf6zNaaF7LAZJLFT6z7E",
+      "publicKey": "BIvfrw2oFhPVjC6K18m4izoXqFrJtM85BklW4ew9bhpP6xDJV_X8Yuaz_xXZprGZqwhig6OJxHRF12OY_2Eq9a8",
+      "fingerprint": "izqrvDKLYlVCjMyEnnM5po3gdqVu6XaT1gLTfpFM_pQ"
+    },
+    "clientEphemeral": {
+      "privateKey": "D8Epj6sMOz9vxYV9oCGv0tat_ovMTgYANtSYSBWo1i8",
+      "publicKey": "BCU8VmxrR1xKWZL6P6NSaJ6TeYh8Isn4Dx5tT5S35kdXeiYrAUzwLDVkpsHQZU54Th0wA1jaqi-2Dh39J5IeNK4",
+      "fingerprint": "nRfGFaFh4sz5Dh4NhVpvjHpdW8lLLVFrVUDxQ3fxPCo"
+    },
+    "hostEphemeral": {
+      "privateKey": "bbAdsGOa_sE4P5qnZOXguE6ZYn87JzQCg-Vo_DddMKk",
+      "publicKey": "BOhcdS8G-bHUuDkwaF-r7Tl_vA6GtqX7hDVy4mV8PcUA40r4Y8PPgSza2Wvx3vO8f9eFkB68tR3nr6rIovM7gsU",
+      "fingerprint": "dxZhvclEAdAyl4qukAZ5anxluGU6q2scm3ge8Hxmg18"
+    },
+    "clientNonce": "t3CWg8jSVv_au0iyJ_KsEJHhWHyHCgUFui29XDhV3eI",
+    "hostNonce": "mR4cTfGUR844s13aKLq3r4B8U9hd0OriZ8tDtuqmDk4",
+    "hello": "{\"type\":\"hello\",\"version\":1,\"from\":\"BHr4xdMTySrvx9NNpfzEQTYGsvC_ZsG9um2bAvYbT7pSTApbayvSPfb0CiDbg1d-LPmv9xnnkz_1sbcT7MpUzvA\",\"to\":\"BIvfrw2oFhPVjC6K18m4izoXqFrJtM85BklW4ew9bhpP6xDJV_X8Yuaz_xXZprGZqwhig6OJxHRF12OY_2Eq9a8\",\"ephemeral\":\"BCU8VmxrR1xKWZL6P6NSaJ6TeYh8Isn4Dx5tT5S35kdXeiYrAUzwLDVkpsHQZU54Th0wA1jaqi-2Dh39J5IeNK4\",\"nonce\":\"t3CWg8jSVv_au0iyJ_KsEJHhWHyHCgUFui29XDhV3eI\"}",
+    "welcome": "{\"type\":\"welcome\",\"ephemeral\":\"BOhcdS8G-bHUuDkwaF-r7Tl_vA6GtqX7hDVy4mV8PcUA40r4Y8PPgSza2Wvx3vO8f9eFkB68tR3nr6rIovM7gsU\",\"nonce\":\"mR4cTfGUR844s13aKLq3r4B8U9hd0OriZ8tDtuqmDk4\"}",
+    "ee": "3WNSrny6IfsRc83Qn3TbTTIMPPWK-03ByPVIDCTebaI",
+    "es": "38nwQE7jH1TFATP3b4CWwy4J6_MR13rmsKT9VR5xCRo",
+    "se": "tSSTR4F1cxT_qtwU6bLGrkv4cQEynIBX0vnVkgcHGXo",
+    "transcript": "2lVCvkw5AaIGlUzGjr2V7idNMyZV5RVg4iQo5hdIz2Q",
+    "keys": "AQAexEnlFW4AxUgcZcCb2m6_PByQomW9e3NOaUJcvnfWU_YlgBtam6V8Wkv9XORw5FhV8y-h4Fmo8vbgrOSLTw",
+    "clientToHost": [
+      {
+        "message": "{\"type\":\"open\"}",
+        "frame": "{\"type\":\"sealed\",\"counter\":0,\"data\":\"hQIRn47DHrzOc8BlClIj8zTnn2uumNxB8LJoodeKDQ\"}"
+      },
+      {
+        "message": "{\"type\":\"message\",\"seq\":1,\"ack\":0,\"body\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"minProtocolVersion\":1,\"capabilities\":[\"threads\"],\"client\":{\"name\":\"Beutl for iOS\",\"version\":\"1.0\"}}}}",
+        "frame": "{\"type\":\"sealed\",\"counter\":1,\"data\":\"MCqCFWR4OFz0qREmGUl1UUyYfrzbhWyukmGN1JdFJqHqIUTYiQZeD9OacAS5QKfn5_1UmZ1v0fLWzJ5_U4pKt1D6iDNC9O9H6Ms25BJzuBWe0YC9DmP37Q82uSvUQK0kBOLt2kJ1sUrreV8USE79Y2CYwRrgJiER6ljNJkmPClpLBHCq8HYMG4n1yoGS0Axw0Nv-oRJ3_sDUw3tjzw4MnpNtusHWhpWxwdaZIPj067XjrpC1aOoVa5yf6cnLUZg8o4kGfCCX6K4HMY_rGl7M4CA9eKh7q2TgWmeD-NT7vlfnMsCbkzG_Py7FYQ\"}"
+      },
+      {
+        "message": "{\"type\":\"ack\",\"ack\":1}",
+        "frame": "{\"type\":\"sealed\",\"counter\":2,\"data\":\"VihiKeZsMptg2dlL9kFEW99aS8aRQR-P8JhEuvc2ZHs4GqzwmKA\"}"
+      },
+      {
+        "message": "{\"type\":\"open\",\"resume\":{\"session\":\"c2Vzc2lvbi1pZC0xMjM0NQ\",\"received\":41}}",
+        "frame": "{\"type\":\"sealed\",\"counter\":3,\"data\":\"x7GxYUilaDvLO9PLEkAugI8ksmIDY67RnKxbMpVIqPHo_ReW_JpT0QxdkLotFI35GoMUM9zyekvMjBePAEcaPQg6u0BLVanxbId4iunqecSVuDzHKFYhe1AURQ\"}"
+      }
+    ],
+    "hostToClient": [
+      {
+        "message": "{\"type\":\"opened\",\"session\":\"c2Vzc2lvbi1pZC0xMjM0NQ\",\"resumed\":false,\"received\":0}",
+        "frame": "{\"type\":\"sealed\",\"counter\":0,\"data\":\"JuF0YCr08bZ8XWdkbT4SjD9NetXWZfw4mBiv_-ppely0LJyJpIVRqybcFP8bjfXK4wVO1JrHe_OxB0t8MJfXGHYDl3qUUQYzcnWkeLTwLAFKdZjgfDUVoJq6hq3Qp_QDng\"}"
+      },
+      {
+        "message": "{\"type\":\"message\",\"seq\":1,\"ack\":1,\"body\":{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"capabilities\":[\"threads\"],\"host\":{\"name\":\"Beutl\",\"version\":\"2.0.0\"}}}}",
+        "frame": "{\"type\":\"sealed\",\"counter\":1,\"data\":\"Do3B52LAxf3dTbk1358aZsH88i925BI4nlK8zLKQoS6eE8K8NSjw1oT0dVj_AncK-NQ6kgo2_GrixhxxwWZdvLcc2KRMsV69h1cug3qwAZZzLNGVXPxRcqyYq5glTGFFj-2akijUlF28jCkGGDLk0wwEX7Mw7_qfvaMCNV3K06gUs3WYh2aj0occQqLBliIZFobK3d1g7Sni6btREo5yD7_HrhtEQdHu5lNyHjWEIzOPMCs_PBU\"}"
+      },
+      {
+        "message": "{\"type\":\"close\",\"reason\":\"revoked\"}",
+        "frame": "{\"type\":\"sealed\",\"counter\":2,\"data\":\"vXJuQmEXg-tNp8z3KPGvft1BbNUPKChvY2MnRacejZJc6Q4f39c1Fxh4qI3QgMJLjyV8\"}"
+      }
+    ]
+  }
+}
