@@ -30,18 +30,24 @@ final class AccountSession {
     @ObservationIgnored private var key: ProofKey?
     @ObservationIgnored private var refreshing: Task<Credentials, any Error>?
     @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private let makeProofKey: () throws -> ProofKey
 
+    /// - Parameter makeProofKey: creates the key each sign-in binds its tokens to. The app keeps it in the Secure
+    ///   Enclave when there is one; tests pass software keys, because a Secure Enclave key in the simulator goes
+    ///   through `ctkd`, which can stall the caller for seconds on a freshly booted simulator.
     init(
         server: BeutlServer = .current,
         transport: any HTTPTransport = URLSession.shared,
         store: any SecureStore = KeychainStore(),
-        now: @escaping @Sendable () -> Date = { .now }
+        now: @escaping @Sendable () -> Date = { .now },
+        makeProofKey: @escaping () throws -> ProofKey = { try ProofKey.create() }
     ) {
         self.server = server
         self.oauth = NativeOAuth(server: server, transport: transport)
         self.store = store
         self.tokens = TokenStore(store: store)
         self.now = now
+        self.makeProofKey = makeProofKey
         if let saved = tokens.load(), let key = try? ProofKey.load(from: store) {
             credentials = saved
             self.key = key
@@ -57,7 +63,7 @@ final class AccountSession {
         signInError = nil
         do {
             // A new key per sign-in: the server records the device by the key's thumbprint.
-            let key = try ProofKey.create()
+            let key = try makeProofKey()
             let authorization = oauth.authorization(key: key, deviceName: deviceName)
             let callback = try await authenticate(authorization.url)
             let code = try oauth.code(from: callback, for: authorization)
