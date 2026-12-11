@@ -25,7 +25,7 @@ The iOS app comes first. Android follows after the iOS app's first version; see 
 | `ios/` | The iOS and iPadOS app (SwiftUI, iOS 26 or later) |
 | `android/` | Placeholder for the Android app |
 | `protocol/` | The protocol schema and the Beutl commit it was taken from |
-| `scripts/` | The protocol type generator |
+| `scripts/` | The protocol type generator and the remote control vector generator |
 
 ## Building the iOS app
 
@@ -75,6 +75,13 @@ scripts/update-protocol.sh main
 
 Commit the changed `protocol/` files and the generated Swift file together. CI regenerates the types and fails if the
 result differs from what is committed.
+
+## Remote control client
+
+[`ios/BeutlMobile/RemoteControl/`](ios/BeutlMobile/RemoteControl) is the Swift counterpart of the desktop's
+`Beutl.RemoteControl`: the device key, the handshake and sealed frames, the session and the relay transport. Screens
+use `RemoteHostConnection`. Its tests check the crypto against vectors written by the C# implementation; see
+[`scripts/remote-control-vectors`](scripts/remote-control-vectors) to regenerate them.
 
 ## CI and TestFlight
 
