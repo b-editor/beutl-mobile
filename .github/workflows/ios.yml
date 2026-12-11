@@ -1,0 +1,58 @@
+name: iOS
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  protocol:
+    name: Protocol types are up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Regenerate from the pinned schema
+        run: scripts/update-protocol.sh
+      - name: Check for differences
+        run: |
+          if ! git diff --exit-code; then
+            echo "::error::The generated protocol types differ from the committed ones. Run scripts/update-protocol.sh and commit the result."
+            exit 1
+          fi
+
+  build-and-test:
+    name: Build and test
+    # The xcode-27 image has Xcode 27 with the iOS 26+ SDKs and iOS 27 simulators.
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.2
+    steps:
+      - uses: actions/checkout@v7
+      - name: Show Xcode
+        run: xcodebuild -version
+      - name: Build and run unit tests
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project BeutlMobile.xcodeproj \
+            -scheme BeutlMobile \
+            -destination "$DESTINATION" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/BeutlMobile.xcresult" \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Upload the test results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: BeutlMobile.xcresult
+          path: ${{ runner.temp }}/BeutlMobile.xcresult

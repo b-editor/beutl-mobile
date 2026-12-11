@@ -1,2 +1,102 @@
-# beutl-mobile
-Beutl mobile app: remote control for Beutl's agent (iOS / Android)
+# Beutl mobile
+
+A phone and tablet app that remotely controls the agent in [Beutl](https://github.com/b-editor/beutl), the video
+editor, running on your desktop.
+
+**Status:** early development. The app builds and opens a placeholder screen; the features below are planned and
+tracked in the [project](https://github.com/orgs/b-editor/projects/14).
+
+- **Projects:** the first screen lists the projects on the paired desktop.
+- **Agent:** opening a project shows the agent conversation over a blurred live frame of the project, so you can ask
+  for edits from your phone and see them happen.
+- **Preview:** swipe to the full live preview of the project. On iPad, the agent and the preview sit side by side.
+
+The app will pair with a desktop through your Beutl account: sign in with the same account on both, then approve the
+phone in Beutl on the desktop. The desktop side and the protocol are tracked in
+[b-editor/beutl#5521](https://github.com/b-editor/beutl/issues/5521); the protocol is specified in
+[`docs/remote-control/README.md`](https://github.com/b-editor/beutl/blob/main/docs/remote-control/README.md).
+
+The iOS app comes first. Android follows after the iOS app's first version; see [`android/`](android).
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `ios/` | The iOS and iPadOS app (SwiftUI, iOS 26 or later) |
+| `android/` | Placeholder for the Android app |
+| `protocol/` | The protocol schema and the Beutl commit it was taken from |
+| `scripts/` | The protocol type generator |
+
+## Building the iOS app
+
+Requirements: Xcode 27.2 or later, with an iOS 26 or later simulator runtime to run the app and tests.
+
+```sh
+open ios/BeutlMobile.xcodeproj
+```
+
+Or from the command line:
+
+```sh
+cd ios
+# Build without a simulator runtime installed
+xcodebuild build -project BeutlMobile.xcodeproj -scheme BeutlMobile \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+# Run the unit tests
+xcodebuild test -project BeutlMobile.xcodeproj -scheme BeutlMobile \
+  -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO
+```
+
+To run it on a device, choose your own team under Signing & Capabilities. The bundle ID is `net.beditor.beutl-mobile`.
+
+## Protocol types
+
+The Swift types in [`ios/BeutlMobile/Protocol/RemoteProtocol.generated.swift`](ios/BeutlMobile/Protocol/RemoteProtocol.generated.swift)
+are generated from the JSON Schema that b-editor/beutl publishes at
+[`docs/remote-control/protocol.schema.json`](https://github.com/b-editor/beutl/blob/main/docs/remote-control/protocol.schema.json).
+Do not edit them by hand.
+
+- [`protocol/BEUTL_COMMIT`](protocol/BEUTL_COMMIT) pins the b-editor/beutl commit the schema comes from.
+- [`protocol/protocol.schema.json`](protocol/protocol.schema.json) is a copy of the schema at that commit.
+- [`scripts/generate-swift-protocol.py`](scripts/generate-swift-protocol.py) turns the schema into Swift `Codable`
+  types (Python 3.9 or later, standard library only).
+
+To regenerate from the pinned commit:
+
+```sh
+scripts/update-protocol.sh
+```
+
+To move to a newer protocol, pass a b-editor/beutl commit, branch or tag; the script pins its full SHA:
+
+```sh
+scripts/update-protocol.sh main
+```
+
+Commit the changed `protocol/` files and the generated Swift file together. CI regenerates the types and fails if the
+result differs from what is committed.
+
+## CI and TestFlight
+
+- [`.github/workflows/ios.yml`](.github/workflows/ios.yml) checks the generated protocol types and builds and tests the
+  app on an iOS Simulator for every pull request and every push to `main`.
+- [`.github/workflows/testflight.yml`](.github/workflows/testflight.yml) archives the app and uploads it to App Store
+  Connect for TestFlight. Run it by hand from the Actions tab. The build number is the workflow's run number.
+
+The TestFlight workflow reads these repository secrets, which a maintainer sets up:
+
+| Secret | Contents |
+|---|---|
+| `APPLE_TEAM_ID` | The Apple Developer team ID |
+| `IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64` | The Apple Distribution certificate and its private key, exported as `.p12` and base64-encoded |
+| `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | The password of that `.p12` |
+| `IOS_APPSTORE_PROFILE_BASE64` | An App Store provisioning profile for `net.beditor.beutl-mobile`, base64-encoded |
+| `APP_STORE_CONNECT_API_KEY_ID` | The key ID of an App Store Connect API key (App Manager role or higher) |
+| `APP_STORE_CONNECT_API_ISSUER_ID` | The issuer ID of that key |
+| `APP_STORE_CONNECT_API_KEY_P8` | The contents of that key's `.p8` file |
+
+For example, `base64 -i distribution.p12 | pbcopy` copies a file in the form these secrets expect.
+
+## License
+
+[MIT](LICENSE), like Beutl.
