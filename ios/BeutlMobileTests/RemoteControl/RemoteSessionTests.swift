@@ -151,6 +151,12 @@ struct RemoteSessionTests {
         #expect(await session.unacknowledgedCount == 0)
     }
 
+    @Test func reportsBodiesThatCannotBeEncodedAsEncodingErrors() async throws {
+        let session = try await connect(await makeClient()).session
+        await #expect(throws: EncodingError.self) { try await session.request("nan", params: .number(.nan)) }
+        #expect(await session.unacknowledgedCount == 0)
+    }
+
     @Test func acknowledgesAfterADelay() async throws {
         let session = try await connect(await makeClient()).session
         await host.notifyClient("event")

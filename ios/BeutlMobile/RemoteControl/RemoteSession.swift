@@ -207,7 +207,8 @@ actor RemoteSession {
     // MARK: Internals
 
     private static func checkSize(_ body: JSONValue) throws -> JSONValue {
-        let size = (try? RemoteWire.encode(body).count) ?? Int.max
+        // A body that cannot be encoded, such as one holding NaN, fails with the encoder's own error.
+        let size = try RemoteWire.encode(body).count
         guard size <= RemoteProtocolConstants.maxMessageBytes else { throw RemoteMessageTooLargeError(size: size) }
         return body
     }
@@ -382,10 +383,12 @@ actor RemoteSession {
 
     private func finishIncoming(id: JSONValue, response: JSONValue) {
         guard incoming.removeValue(forKey: id) != nil else { return }
-        if (try? Self.checkSize(response)) != nil {
-            send(response)
-        } else {
+        do {
+            send(try Self.checkSize(response))
+        } catch is RemoteMessageTooLargeError {
             send(JSONRPC.error(id: id, code: RemoteErrorCodes.internalError, message: "The response is too large."))
+        } catch {
+            send(JSONRPC.error(id: id, code: RemoteErrorCodes.internalError, message: "The request failed."))
         }
     }
 }

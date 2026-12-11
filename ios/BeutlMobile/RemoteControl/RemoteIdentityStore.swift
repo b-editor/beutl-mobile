@@ -15,8 +15,9 @@ struct RemoteKeychainError: Error, Equatable, Sendable {
 }
 
 /// Keeps the private key in the Keychain for this device only: it is not synced to iCloud Keychain and not restored
-/// to another device from a backup, so each install has its own key, as the desktop's trust list expects. It stays
-/// readable after the first unlock so a reconnect in the background works.
+/// to another device from a backup, so each device has its own key, as the desktop's trust list expects. A reinstall on
+/// the same device keeps the key on purpose, so the desktop keeps trusting the phone; the desktop can revoke it. It
+/// stays readable after the first unlock so a reconnect in the background works.
 struct KeychainRemoteIdentityStore: RemoteIdentityStore {
     var service = "net.beditor.beutl-mobile.remote-control"
     var account = "device-key"

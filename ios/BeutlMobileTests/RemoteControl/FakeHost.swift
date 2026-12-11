@@ -66,8 +66,16 @@ actor FakeHost {
             return
         }
         handshakes += 1
-        if let reject {
-            try? await transport.send(RemoteWire.encodeText(RemoteFrame.reject(RemoteRejectFrame(reason: reject))))
+        // The desktop checks the version and the recipient before trust, as acceptHello expects of its caller.
+        let refusal: RemoteRejectReason? = if hello.version != RemoteProtocolConstants.wireVersion {
+            .unsupportedVersion
+        } else if hello.to != identity.publicKey.value {
+            .wrongHost
+        } else {
+            reject
+        }
+        if let refusal {
+            try? await transport.send(RemoteWire.encodeText(RemoteFrame.reject(RemoteRejectFrame(reason: refusal))))
             await transport.close()
             return
         }
