@@ -455,8 +455,7 @@ private struct PlanCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AgentPalette.card, in: .rect(cornerRadius: 20, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(AgentPalette.border) }
+        .background(AgentPalette.surface, in: .rect(cornerRadius: 20, style: .continuous))
     }
 
     static func symbol(_ status: AgentPlan.Step.Status) -> String {
