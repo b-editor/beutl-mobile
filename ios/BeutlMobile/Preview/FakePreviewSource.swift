@@ -2,7 +2,7 @@ import Foundation
 
 /// A ``PreviewSource`` that plays made-up scenes without a desktop, for screenshots and SwiftUI previews. It keeps a
 /// playhead as the desktop does (seeks and steps land on frames, the end pauses on the last frame), answers offers at
-/// once, and its peer draws a generated picture that follows the playhead.
+/// once, and its peer draws a generated picture that follows the playhead. Each scene has a made-up timeline.
 actor FakePreviewSource: PreviewSource {
     struct Scene: Sendable {
         var path: String
@@ -12,6 +12,10 @@ actor FakePreviewSource: PreviewSource {
         var frameRate: String
         var duration: Double
         var hue: Double
+        /// The scene's timeline.
+        var tracks: [RemoteTimelineTrack] = []
+        /// How many elements the desktop says the scene has, when it left some out of the overview.
+        var elementCount: Int?
     }
 
     private struct Playback {
@@ -30,6 +34,8 @@ actor FakePreviewSource: PreviewSource {
     private var watchers: [UUID: (project: String, continuation: AsyncStream<PreviewEvent>.Continuation)] = [:]
     private var endTasks: [String: Task<Void, Never>] = [:]
     private let start: [String: Double]
+    /// The scene each project's timeline subscription watches.
+    private var timelineScenes: [String: String] = [:]
 
     /// - Parameters:
     ///   - scenes: each project's scenes, the one the project opens with first.
@@ -126,6 +132,29 @@ actor FakePreviewSource: PreviewSource {
         playback.isStreaming = false
         playbacks[projectId] = playback
         _ = changed(projectId)
+    }
+
+    func subscribeTimeline(projectId: String, scene: String?) async throws -> RemoteTimelineOverview {
+        let playback = try playback(projectId)
+        let path = scene ?? playback.scene.path
+        guard let scene = scenes[projectId]?.first(where: { $0.path == path }) else {
+            throw RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "The project has no such scene.")
+        }
+        timelineScenes[projectId] = path
+        return Self.overview(projectId, scene)
+    }
+
+    func unsubscribeTimeline(projectId: String) async {
+        timelineScenes[projectId] = nil
+    }
+
+    /// The timeline the desktop would send for a scene.
+    static func overview(_ projectId: String, _ scene: Scene) -> RemoteTimelineOverview {
+        let count = scene.tracks.reduce(0) { $0 + $1.elements.count }
+        return RemoteTimelineOverview(
+            projectId: projectId, scene: scene.path, duration: scene.duration, frameRate: scene.frameRate,
+            tracks: scene.tracks, elementCount: max(count, scene.elementCount ?? count),
+            isTruncated: (scene.elementCount ?? count) > count)
     }
 
     func events(projectId: String) async -> AsyncStream<PreviewEvent> {
@@ -240,25 +269,32 @@ actor FakePreviewSource: PreviewSource {
 }
 
 extension FakePreviewSource {
-    /// A scene for each sample project (``FakeProjectListSource/sample()``), part-way through.
+    /// A scene for each sample project (``FakeProjectListSource/sample()``), part-way through, each with a timeline.
+    /// The vlog's main scene is too large for one overview, as a long project's can be.
     static func sample() -> FakePreviewSource {
-        func scene(_ title: String, _ width: Int, _ height: Int, _ rate: String, _ duration: Double, hue: Double)
-            -> [Scene]
+        func scene(_ title: String, _ width: Int, _ height: Int, _ rate: String, _ duration: Double, hue: Double,
+                   seed: UInt64, tracks: [RemoteTimelineTrack]? = nil, elementCount: Int? = nil) -> [Scene]
         {
             [
                 Scene(path: "Main.scene", title: title, width: width, height: height, frameRate: rate,
-                      duration: duration, hue: hue),
+                      duration: duration, hue: hue,
+                      tracks: tracks ?? FakeTimelineSamples.generic(duration: duration, seed: seed),
+                      elementCount: elementCount),
                 Scene(path: "Scenes/Intro.scene", title: title, width: width, height: height, frameRate: rate,
-                      duration: 12, hue: (hue + 0.3).truncatingRemainder(dividingBy: 1)),
+                      duration: 12, hue: (hue + 0.3).truncatingRemainder(dividingBy: 1),
+                      tracks: FakeTimelineSamples.generic(duration: 12, seed: seed + 100)),
             ]
         }
+        let vlog = FakeTimelineSamples.travelVlog(duration: 612.5)
         return FakePreviewSource(
             scenes: [
-                "launch-teaser": scene("Launch Teaser", 1920, 1080, "30/1", 45, hue: 0.62),
-                "travel-vlog": scene("Kyoto Travel Vlog", 3840, 2160, "30000/1001", 612.5, hue: 0.05),
-                "podcast-ep12": scene("Podcast Episode 12", 1080, 1920, "60/1", 58, hue: 0.78),
-                "product-demo": scene("Product Demo v2", 1920, 1080, "30/1", 92, hue: 0.52),
-                "title-tests": scene("Title Animation Tests", 1280, 720, "24000/1001", 3725, hue: 0.12),
+                "launch-teaser": scene("Launch Teaser", 1920, 1080, "30/1", 45, hue: 0.62, seed: 1,
+                                       tracks: FakeTimelineSamples.launchTeaser),
+                "travel-vlog": scene("Kyoto Travel Vlog", 3840, 2160, "30000/1001", 612.5, hue: 0.05, seed: 2,
+                                     tracks: vlog, elementCount: vlog.reduce(0) { $0 + $1.elements.count } + 148),
+                "podcast-ep12": scene("Podcast Episode 12", 1080, 1920, "60/1", 58, hue: 0.78, seed: 3),
+                "product-demo": scene("Product Demo v2", 1920, 1080, "30/1", 92, hue: 0.52, seed: 4),
+                "title-tests": scene("Title Animation Tests", 1280, 720, "24000/1001", 3725, hue: 0.12, seed: 5),
             ],
             start: ["launch-teaser": 12.4, "travel-vlog": 184.2, "product-demo": 31])
     }

@@ -9,6 +9,9 @@ import Observation
 /// `docs/remote-control/README.md`, "Playback": the offer goes out with a new connection ID, the phone's ICE candidates
 /// follow once the desktop has taken the offer, and the desktop's answer and candidates arrive as `preview/signal`
 /// tagged with that ID; signals for an older attempt are dropped. A failed stream is offered again after a delay.
+///
+/// While it runs it also watches the played scene's timeline (`timeline/subscribe`), follows scene switches by
+/// subscribing again with the new scene, and unsubscribes when it stops.
 @MainActor
 @Observable
 final class PreviewModel {
@@ -42,6 +45,9 @@ final class PreviewModel {
     private(set) var scrubPosition: Double?
     /// The current stream attempt's ID (`preview/offer`).
     private(set) var connectionId: String?
+    /// The played scene's tracks and elements, as the desktop last sent them; nil until they arrive, and when the
+    /// desktop sends none.
+    private(set) var timeline: RemoteTimelineOverview?
 
     @ObservationIgnored private let clock: @MainActor () -> TimeInterval
     @ObservationIgnored private let iceServers: [RemoteIceServer]
@@ -65,6 +71,10 @@ final class PreviewModel {
     @ObservationIgnored private var pendingSeek: Double?
     @ObservationIgnored private var isSeeking = false
     @ObservationIgnored private var isRunning = false
+    /// The scene `timeline/subscribe` last asked for; nil while there is no subscription.
+    @ObservationIgnored private var timelineScene: String?
+    /// The desktop has no `timeline` methods: never ask again.
+    @ObservationIgnored private var timelineUnsupported = false
 
     init(
         projectId: String, source: any PreviewSource, iceServers: [RemoteIceServer] = PreviewIceServers.standard,
@@ -120,6 +130,7 @@ final class PreviewModel {
         let events = await source.events(projectId: projectId)
         await load()
         if playback != nil { await startStream() }
+        await followTimeline()
         for await event in events {
             await handle(event)
         }
@@ -128,14 +139,19 @@ final class PreviewModel {
         tryAgainTask = nil
         seekTask?.cancel()
         pendingSeek = nil
-        // The task is cancelled: leave, outside the cancelled task so the request goes out.
+        // The task is cancelled: leave, outside the cancelled task so the requests go out.
         let hadStream = connectionId != nil
+        let hadTimeline = timelineScene != nil
         closePeer()
         connectionId = nil
         stream = .idle
-        if hadStream {
+        timelineScene = nil
+        if hadStream || hadTimeline {
             let source = source, projectId = projectId
-            Task.detached { await source.close(projectId: projectId) }
+            Task.detached {
+                if hadTimeline { await source.unsubscribeTimeline(projectId: projectId) }
+                if hadStream { await source.close(projectId: projectId) }
+            }
         }
     }
 
@@ -167,6 +183,7 @@ final class PreviewModel {
         // The preview may have closed while the state was on its way.
         guard isRunning, !Task.isCancelled else { return }
         if playback != nil { await startStream() }
+        await followTimeline()
     }
 
     /// Starts ``retry()`` for the Try Again button; leaving the preview cancels it.
@@ -238,14 +255,21 @@ final class PreviewModel {
         await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
+    /// Seeks to where an element of the timeline starts; one that starts before the scene seeks to its start.
+    func seek(toElement element: RemoteTimelineElement) async {
+        await seek(to: max(0, element.start))
+    }
+
     private func act(_ action: @Sendable (any PreviewSource) async throws -> RemotePlaybackState) async {
         do {
             apply(try await action(source))
             actionError = nil
         } catch is CancellationError {
+            return
         } catch {
             actionError = Self.message(error)
         }
+        await followTimeline()
     }
 
     func dismissActionError() {
@@ -258,16 +282,56 @@ final class PreviewModel {
         switch event {
         case .changed(let state):
             apply(state)
+            await followTimeline()
         case .signal(let signal):
             await handle(signal)
+        case .timeline(let overview):
+            // An overview of the scene played before a switch is stale.
+            guard overview.projectId == projectId, overview.scene == timelineScene else { return }
+            timeline = overview
         case .resync:
-            // The desktop forgot the playback and its stream.
+            // The desktop forgot the playback, its stream and the timeline subscription.
+            timelineScene = nil
             await load()
             if playback != nil {
                 failures = 0
                 await startStream()
             }
+            await followTimeline()
         }
+    }
+
+    // MARK: Timeline
+
+    /// Subscribes to the played scene's timeline when it is not the one subscribed to: at the start, after a scene
+    /// switch and after the desktop started a new session. A desktop without the `timeline` methods shows none.
+    func followTimeline() async {
+        guard isRunning, !timelineUnsupported, let scene = playback?.scene, scene != timelineScene else { return }
+        timelineScene = scene
+        if timeline?.scene != scene { timeline = nil }
+        do {
+            let overview = try await source.subscribeTimeline(projectId: projectId, scene: scene)
+            guard isRunning, timelineScene == scene, overview.projectId == projectId else { return }
+            timeline = overview
+        } catch is CancellationError {
+        } catch {
+            // The preview works without the timeline: no message. A failed scene is not asked for again until the
+            // scene changes or the desktop starts a new session.
+            if error is RemoteTimelineUnsupportedError
+                || [RemoteErrorCodes.methodNotFound, RemoteErrorCodes.capabilityNotNegotiated]
+                .contains((error as? RemoteRPCError)?.code)
+            {
+                timelineUnsupported = true
+            }
+        }
+    }
+
+    /// "Showing 120 of 3,400 elements" when the desktop left elements out of the overview to fit one message.
+    static func truncationNote(_ overview: RemoteTimelineOverview) -> String? {
+        guard overview.isTruncated else { return nil }
+        let shown = overview.tracks.reduce(0) { $0 + $1.elements.count }
+        let total = max(overview.elementCount, shown)
+        return String(localized: "Showing \(shown.formatted()) of \(total.formatted()) elements")
     }
 
     private func apply(_ state: RemotePlaybackState) {

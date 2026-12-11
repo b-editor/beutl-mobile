@@ -20,7 +20,7 @@ struct RemotePreviewSourceTests {
             key: identity.publicKey, configuration: configuration, socketFactory: relay.factory, sleep: sleeps.sleep)
         await relayClient.setActive(true)
         var options = RemoteClientOptions(
-            info: RemotePeerInfo(name: "Beutl for iOS", version: "0.1.0"), capabilities: ["projects", "playback"])
+            info: RemotePeerInfo(name: "Beutl for iOS", version: "0.1.0"), capabilities: ["projects", "playback", "timeline"])
         options.handshakeTimeout = .seconds(300)
         let connection = RemoteHostConnection(
             relay: relayClient, identity: identity, hostFingerprint: await host.publicKey.fingerprint,
@@ -91,6 +91,51 @@ struct RemotePreviewSourceTests {
         await host.respond(to: close, result: .null)
         await closed
 
+        await connection.stop()
+        await relayClient.setActive(false)
+    }
+
+    @Test func subscribesToTheTimelineAndReadsItsChanges() async throws {
+        let (relayClient, connection) = try await connect(capabilities: ["projects", "playback", "timeline"])
+        let source = RemotePreviewSource(connection: connection)
+        let events = await source.events(projectId: "p")
+        var iterator = events.makeAsyncIterator()
+        let overview = StubPreviewSource.overview(scene: "Scenes/Intro.scene")
+
+        async let subscribed = source.subscribeTimeline(projectId: "p", scene: "Scenes/Intro.scene")
+        let request = try await next(host.received)
+        #expect(request["method"] == .string(RemoteTimelineMethods.subscribe))
+        #expect(try JSONValue.decode(RemoteTimelineParams.self, from: request["params"] ?? .null)
+            == RemoteTimelineParams(projectId: "p", scene: "Scenes/Intro.scene"))
+        await host.respond(to: request, result: try JSONValue.encode(overview))
+        #expect(try await subscribed == overview)
+
+        // Another project's overview is skipped.
+        var other = overview
+        other.projectId = "q"
+        var changed = overview
+        changed.tracks.removeLast()
+        await host.notifyClient(RemoteTimelineMethods.changed, params: try JSONValue.encode(other))
+        await host.notifyClient(RemoteTimelineMethods.changed, params: try JSONValue.encode(changed))
+        #expect(await iterator.next() == .timeline(changed))
+
+        async let unsubscribed: Void = source.unsubscribeTimeline(projectId: "p")
+        let unsubscribe = try await next(host.received)
+        #expect(unsubscribe["method"] == .string(RemoteTimelineMethods.unsubscribe))
+        #expect(unsubscribe["params"]?["projectId"] == .string("p"))
+        await host.respond(to: unsubscribe, result: .null)
+        await unsubscribed
+
+        await connection.stop()
+        await relayClient.setActive(false)
+    }
+
+    @Test func saysWhenTheDesktopHasNoTimeline() async throws {
+        let (relayClient, connection) = try await connect()
+        let source = RemotePreviewSource(connection: connection)
+        await #expect(throws: RemoteTimelineUnsupportedError.self) {
+            _ = try await source.subscribeTimeline(projectId: "p", scene: nil)
+        }
         await connection.stop()
         await relayClient.setActive(false)
     }

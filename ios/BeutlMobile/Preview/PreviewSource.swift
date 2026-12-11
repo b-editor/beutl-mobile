@@ -18,6 +18,22 @@ enum RemotePlaybackMethods {
     static let signal = "preview/signal"
 }
 
+/// The `timeline` methods (b-editor/beutl `docs/remote-control/README.md`, "Timeline"): a read-only overview of a
+/// scene's tracks and elements for the preview screen.
+enum RemoteTimelineMethods {
+    static let capability = "timeline"
+    static let subscribe = "timeline/subscribe"
+    static let unsubscribe = "timeline/unsubscribe"
+    static let changed = "timeline/changed"
+}
+
+/// The desktop's Beutl cannot send a timeline overview; it is older than this app. The preview works without it.
+struct RemoteTimelineUnsupportedError: LocalizedError, Equatable, Sendable {
+    var errorDescription: String? {
+        String(localized: "Update Beutl on the desktop to see the timeline here.")
+    }
+}
+
 /// The desktop's Beutl cannot stream a preview to phones; it is older than this app.
 struct RemotePlaybackUnsupportedError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
@@ -59,7 +75,13 @@ protocol PreviewSource: Sendable {
     /// `preview/close`: ends the stream and keeps the playhead. Never throws: the screen is going away.
     func close(projectId: String) async
 
-    /// The project's `playback/changed` and `preview/signal` notifications, and ``PreviewEvent/resync`` when the
+    /// `timeline/subscribe`: the scene's overview, followed by `timeline/changed` in ``events(projectId:)``.
+    /// Subscribing again with another scene switches to it.
+    func subscribeTimeline(projectId: String, scene: String?) async throws -> RemoteTimelineOverview
+    /// `timeline/unsubscribe`. Never throws: the screen is going away.
+    func unsubscribeTimeline(projectId: String) async
+
+    /// The project's `playback/changed`, `timeline/changed` and `preview/signal` notifications, and ``PreviewEvent/resync`` when the
     /// desktop started a new session, which forgot the playback and its stream. Ends when the stream is dropped.
     func events(projectId: String) async -> AsyncStream<PreviewEvent>
 
@@ -71,6 +93,8 @@ protocol PreviewSource: Sendable {
 enum PreviewEvent: Sendable, Equatable {
     case changed(RemotePlaybackState)
     case signal(RemotePreviewSignal)
+    /// `timeline/changed`: the whole overview of the subscribed scene.
+    case timeline(RemoteTimelineOverview)
     /// The desktop started a new session in place of the earlier one: fetch the state and offer again.
     case resync
 }
@@ -139,6 +163,12 @@ struct EmptyPreviewSource: PreviewSource {
     func candidate(_ params: RemotePreviewCandidateParams) async throws { throw RemoteNotConnectedError() }
     func setQuality(projectId: String, mode: RemotePreviewQuality) async throws { throw RemoteNotConnectedError() }
     func close(projectId: String) async {}
+
+    func subscribeTimeline(projectId: String, scene: String?) async throws -> RemoteTimelineOverview {
+        throw RemoteNotConnectedError()
+    }
+
+    func unsubscribeTimeline(projectId: String) async {}
     func events(projectId: String) async -> AsyncStream<PreviewEvent> { AsyncStream { $0.finish() } }
 
     @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer]) -> any PreviewPeer { NoPreviewPeer() }

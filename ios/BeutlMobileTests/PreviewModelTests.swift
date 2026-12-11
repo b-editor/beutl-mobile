@@ -57,6 +57,8 @@ actor StubPreviewSource: PreviewSource {
         case candidate(RemotePreviewCandidateParams)
         case setQuality(RemotePreviewQuality)
         case close
+        case subscribeTimeline(scene: String?)
+        case unsubscribeTimeline
     }
 
     nonisolated let peers: TestPeers
@@ -64,6 +66,8 @@ actor StubPreviewSource: PreviewSource {
     var state: RemotePlaybackState
     /// Thrown by the next `playback/state` calls, in order.
     var stateErrors: [any Error] = []
+    /// Thrown by the next `timeline/subscribe` calls, in order.
+    var timelineErrors: [any Error] = []
     /// Methods whose answers wait for ``release(_:)``.
     private var held: Set<String> = []
     private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -93,6 +97,29 @@ actor StubPreviewSource: PreviewSource {
     }
 
     func setStateErrors(_ errors: [any Error]) { stateErrors = errors }
+
+    func setTimelineErrors(_ errors: [any Error]) { timelineErrors = errors }
+
+    /// An overview of a scene with two tracks.
+    static func overview(scene: String = "Main.scene", elementCount: Int? = nil, title: String = "Title")
+        -> RemoteTimelineOverview
+    {
+        let tracks = [
+            RemoteTimelineTrack(index: 0, name: "Titles", elements: [
+                RemoteTimelineElement(id: "t1", name: title, start: 1, length: 2, kind: .text, color: "#F59E0B",
+                                      isEnabled: true),
+            ]),
+            RemoteTimelineTrack(index: 2, name: "Footage", elements: [
+                RemoteTimelineElement(id: "v1", name: "A.mp4", start: -1, length: 5, kind: .video, color: "#2563EB",
+                                      isEnabled: true),
+                RemoteTimelineElement(id: "v2", name: "B.mp4", start: 4, length: 6, kind: .video, color: "#2563EB",
+                                      isEnabled: false),
+            ]),
+        ]
+        return RemoteTimelineOverview(
+            projectId: "p", scene: scene, duration: 10, frameRate: "30/1", tracks: tracks,
+            elementCount: elementCount ?? 3, isTruncated: (elementCount ?? 3) > 3)
+    }
 
     func send(_ event: PreviewEvent) { continuation?.yield(event) }
 
@@ -159,6 +186,25 @@ actor StubPreviewSource: PreviewSource {
 
     func close(projectId: String) async {
         await record(.close, method: RemotePlaybackMethods.close)
+    }
+
+    func subscribeTimeline(projectId: String, scene: String?) async throws -> RemoteTimelineOverview {
+        await record(.subscribeTimeline(scene: scene), method: RemoteTimelineMethods.subscribe)
+        if !timelineErrors.isEmpty { throw timelineErrors.removeFirst() }
+        return Self.overview(scene: scene ?? state.scene)
+    }
+
+    func unsubscribeTimeline(projectId: String) async {
+        await record(.unsubscribeTimeline, method: RemoteTimelineMethods.unsubscribe)
+    }
+
+    var timelineCalls: [Call] {
+        calls.filter {
+            switch $0 {
+            case .subscribeTimeline, .unsubscribeTimeline: true
+            default: false
+            }
+        }
     }
 
     func events(projectId: String) async -> AsyncStream<PreviewEvent> {
@@ -487,6 +533,180 @@ struct PreviewModelTests {
         await model.selectScene("Other.scene")
         #expect(model.actionError == nil)
         #expect(model.playback?.scene == "Other.scene")
+    }
+}
+
+/// The timeline overview's subscription, its updates, and what a tap on it seeks to.
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct PreviewTimelineTests {
+    let source = StubPreviewSource()
+
+    private func makeModel() -> PreviewModel {
+        PreviewModel(projectId: "p", source: source, retryDelays: [.milliseconds(1)])
+    }
+
+    private func waitUntil(_ what: String = "condition", _ condition: @MainActor () async -> Bool) async throws {
+        for _ in 0..<pollBudget {
+            if await condition() { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        throw TimedOut(description: "Timed out waiting for \(what).")
+    }
+
+    /// Runs the model until it has the timeline and follows the desktop's notifications.
+    private func start(_ model: PreviewModel) async throws -> Task<Void, Never> {
+        let task = Task { await model.run() }
+        try await waitUntil("the timeline") { model.timeline != nil }
+        try await waitUntil("the events") { await source.isWatching }
+        return task
+    }
+
+    @Test func subscribesToThePlayedSceneAndUnsubscribesOnLeaving() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        #expect(await source.timelineCalls == [.subscribeTimeline(scene: "Main.scene")])
+        #expect(model.timeline == StubPreviewSource.overview())
+
+        task.cancel()
+        await task.value
+        try await waitUntil("the close") { await source.calls.last == .close }
+        #expect(await source.timelineCalls == [.subscribeTimeline(scene: "Main.scene"), .unsubscribeTimeline])
+    }
+
+    @Test func followsASceneSwitchAndDropsTheOldScenesOverview() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        await model.selectScene("Scenes/Intro.scene")
+        #expect(await source.timelineCalls == [
+            .subscribeTimeline(scene: "Main.scene"), .subscribeTimeline(scene: "Scenes/Intro.scene"),
+        ])
+        #expect(model.timeline?.scene == "Scenes/Intro.scene")
+
+        // A change of the scene played before is stale.
+        await source.send(.timeline(StubPreviewSource.overview(scene: "Main.scene", title: "Old")))
+        // A switch the desktop reports, as from another action, subscribes again too.
+        var back = StubPreviewSource.sample()
+        back.scene = "Main.scene"
+        await source.send(.changed(back))
+        try await waitUntil("the switch back") { model.timeline?.scene == "Main.scene" }
+        #expect(model.timeline?.tracks.first?.elements.first?.name == "Title")
+        #expect(await source.timelineCalls.count == 3)
+
+        // The same scene again asks for nothing.
+        await source.send(.changed(back))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await source.timelineCalls.count == 3)
+    }
+
+    @Test func takesTheDesktopsChanges() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        // Another project's overview is not this one's.
+        var other = StubPreviewSource.overview(title: "Other")
+        other.projectId = "q"
+        await source.send(.timeline(other))
+        await source.send(.timeline(StubPreviewSource.overview(title: "Renamed")))
+        try await waitUntil("the change") { model.timeline?.tracks.first?.elements.first?.name == "Renamed" }
+    }
+
+    @Test func subscribesAgainAfterANewSession() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        await source.send(.resync)
+        try await waitUntil("the new subscription") { await source.timelineCalls.count == 2 }
+        #expect(await source.timelineCalls == [
+            .subscribeTimeline(scene: "Main.scene"), .subscribeTimeline(scene: "Main.scene"),
+        ])
+    }
+
+    @Test func aDesktopWithoutTheTimelineShowsNoneAndIsNotAskedAgain() async throws {
+        await source.setTimelineErrors([RemoteTimelineUnsupportedError()])
+        let model = makeModel()
+        let task = Task { await model.run() }
+        defer { task.cancel() }
+        try await waitUntil("the offer") { await source.offers.count == 1 }
+        try await waitUntil("the subscription") { await source.timelineCalls.count == 1 }
+        try await Task.sleep(for: .milliseconds(20))
+
+        await model.selectScene("Scenes/Intro.scene")
+        #expect(model.timeline == nil)
+        #expect(model.actionError == nil)
+        #expect(await source.timelineCalls.count == 1)
+    }
+
+    @Test func aRefusedSubscriptionLeavesThePreviewWorking() async throws {
+        // -32010: the project is not in the list.
+        await source.setTimelineErrors([RemoteRPCError(code: -32010, message: "The project is not in the list.")])
+        let model = makeModel()
+        let task = Task { await model.run() }
+        defer { task.cancel() }
+        try await waitUntil("the subscription") { await source.timelineCalls.count == 1 }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(model.timeline == nil)
+        #expect(model.loadState == .loaded)
+
+        // Another scene asks again.
+        await model.selectScene("Scenes/Intro.scene")
+        #expect(model.timeline?.scene == "Scenes/Intro.scene")
+    }
+
+    @Test func aTapOnABarSeeksToItsElementsStart() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+        let overview = try #require(model.timeline)
+        let layout = TimelineOverviewLayout(overview: overview, viewportWidth: 216)
+        // 10 s over 200 points.
+        #expect(layout.pointsPerSecond == 20)
+
+        let title = layout.frame(of: overview.tracks[0].elements[0], row: 0)
+        #expect(title == CGRect(x: 28, y: TimelineOverviewLayout.rulerHeight, width: 40,
+                                height: TimelineOverviewLayout.rowHeight))
+        guard case .element(let element) = layout.target(at: CGPoint(x: title.midX, y: title.midY), in: overview)
+        else { Issue.record("The tap missed the bar."); return }
+        #expect(element.id == "t1")
+        await model.seek(toElement: element)
+        #expect(await source.calls.last == .seek(1))
+
+        // An element that starts before the scene seeks to its start; its bar begins there.
+        let early = overview.tracks[1].elements[0]
+        let earlyFrame = layout.frame(of: early, row: 1)
+        #expect(earlyFrame.minX == TimelineOverviewLayout.padding)
+        #expect(layout.target(at: CGPoint(x: earlyFrame.minX + 10, y: earlyFrame.midY), in: overview)
+            == .element(early))
+        await model.seek(toElement: early)
+        #expect(await source.calls.last == .seek(0))
+
+        // Between bars, and on the ruler, the time under the tap.
+        #expect(layout.target(at: CGPoint(x: layout.x(7), y: title.midY), in: overview) == .time(7))
+        #expect(layout.target(at: CGPoint(x: layout.x(2), y: 4), in: overview) == .time(2))
+        #expect(layout.target(at: CGPoint(x: 500, y: 4), in: overview) == .time(10))
+    }
+
+    @Test func zoomSpreadsTheSceneOut() {
+        let overview = StubPreviewSource.overview()
+        let fit = TimelineOverviewLayout(overview: overview, viewportWidth: 216)
+        let zoomed = TimelineOverviewLayout(overview: overview, viewportWidth: 216, zoom: 4)
+        #expect(zoomed.pointsPerSecond == 80)
+        #expect(zoomed.contentSize.width == 816)
+        #expect(fit.contentSize.width == 216)
+        #expect(TimelineOverviewLayout.maxZoom(overview: overview, viewportWidth: 216) == 8)
+        let huge = TimelineOverviewLayout(overview: overview, viewportWidth: 216, zoom: 100)
+        #expect(huge.pointsPerSecond == TimelineOverviewLayout.maxPointsPerSecond)
+        #expect(fit.contentSize.height == TimelineOverviewLayout.height(rows: 2))
+    }
+
+    @Test func notesHowManyElementsAreShownWhenSomeWereLeftOut() {
+        #expect(PreviewModel.truncationNote(StubPreviewSource.overview()) == nil)
+        let note = PreviewModel.truncationNote(StubPreviewSource.overview(elementCount: 1200))
+        #expect(note == "Showing 3 of \(1200.formatted()) elements")
     }
 }
 

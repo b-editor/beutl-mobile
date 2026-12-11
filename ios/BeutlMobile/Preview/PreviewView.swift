@@ -25,9 +25,12 @@ struct PreviewView: View {
             PreviewTransport(model: model) { isFullScreen = true }
             PreviewInfoLine(model: model)
             PreviewActionError(model: model)
+            PreviewTimelineOverview(model: model)
+                .padding(.top, 4)
             Spacer(minLength: 0)
         }
         .animation(.easeOut(duration: 0.22), value: model.actionError)
+        .animation(.easeOut(duration: 0.22), value: model.timeline?.scene)
         .padding(.horizontal, sizeClass == .regular ? 20 : 12)
         .padding(.top, 6)
         .frame(maxWidth: 1000)
