@@ -8,7 +8,8 @@ struct RootView: View {
     var body: some View {
         Group {
             if account.state == .signedIn {
-                ProjectListView()
+                // The fake source stands in until the remote control client provides one (#10).
+                ProjectListView(source: FakeProjectListSource.sample())
                     .task {
                         await account.loadProfile()
                         await hosts.refresh()
