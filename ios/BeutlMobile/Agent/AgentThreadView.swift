@@ -199,8 +199,7 @@ private struct RequestCard<Content: View>: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AgentPalette.requestCard, in: .rect(cornerRadius: 20, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(AgentPalette.requestBorder) }
+        .glassEffect(.regular.tint(AgentPalette.requestCardTint), in: .rect(cornerRadius: 20, style: .continuous))
     }
 }
 
