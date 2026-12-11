@@ -65,8 +65,13 @@ actor FakeAgentSource: AgentSource {
             RemoteSceneInfo(path: "Main.scene", name: "Main", width: $0.width, height: $0.height,
                             frameRate: $0.frameRate, duration: $0.duration)
         }
+        // A second, shorter scene, as FakePreviewSource plays.
+        let intro = scene.map {
+            RemoteSceneInfo(path: "Scenes/Intro.scene", name: "Intro", width: $0.width, height: $0.height,
+                            frameRate: $0.frameRate, duration: 12)
+        }
         return RemoteProjectOpened(
-            project: project, joined: project.isOpen, scenes: scene.map { [$0] } ?? [],
+            project: project, joined: project.isOpen, scenes: [scene, intro].compactMap(\.self),
             threads: (threads[id] ?? []).map(\.summary), previewScene: scene?.path, moreThreads: false)
     }
 

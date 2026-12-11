@@ -12,12 +12,19 @@ struct ProjectListView: View {
     private var selected: ProjectRoute? { path.last }
     @Environment(\.horizontalSizeClass) private var sizeClass
     private let agent: any AgentSource
+    private let preview: any PreviewSource
 
-    init(source: any ProjectListSource, agent: any AgentSource = EmptyAgentSource()) {
+    init(
+        source: any ProjectListSource, agent: any AgentSource = EmptyAgentSource(),
+        preview: any PreviewSource = EmptyPreviewSource()
+    ) {
         _model = State(initialValue: ProjectListModel(source: source))
         self.agent = agent
+        self.preview = preview
         if let route = FakeData.openRoute {
-            _path = State(initialValue: [ProjectRoute(id: route.project, threadId: route.thread)])
+            let tab = FakeData.openTab
+            _path = State(initialValue: [ProjectRoute(
+                id: route.project, threadId: route.thread, mode: tab.mode, startsFullScreen: tab.fullScreen)])
         }
     }
 
@@ -70,7 +77,8 @@ struct ProjectListView: View {
                 backdrop: ThumbnailBackdropSource(
                     thumbnails: model.thumbnails, projectId: project.id,
                     version: project.thumbnailVersion),
-                threadId: route.threadId)
+                threadId: route.threadId, previewSource: preview, mode: route.mode,
+                startsFullScreen: route.startsFullScreen)
         } else if model.loadState == .loading {
             ProgressView()
         } else {
@@ -174,6 +182,9 @@ struct ProjectListView: View {
 struct ProjectRoute: Hashable {
     let id: String
     var threadId: String?
+    /// The tab to open on, and whether the preview starts in full screen (fake data at launch).
+    var mode: ProjectMode = .agent
+    var startsFullScreen = false
 }
 
 private struct SectionHeader: View {
@@ -196,7 +207,8 @@ private struct SectionHeader: View {
 
 #Preview {
     let (account, hosts) = FakeData.make()
-    ProjectListView(source: FakeProjectListSource.sample(), agent: FakeAgentSource.sample())
+    ProjectListView(
+        source: FakeProjectListSource.sample(), agent: FakeAgentSource.sample(), preview: FakePreviewSource.sample())
         .environment(account)
         .environment(hosts)
         .preferredColorScheme(.dark)

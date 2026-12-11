@@ -1,0 +1,137 @@
+import Foundation
+
+/// A ``PreviewSource`` on one desktop's ``RemoteHostConnection``: the signaling travels on the phone's remote control
+/// session, and the stream itself on a ``WebRTCPreviewPeer``.
+actor RemotePreviewSource: PreviewSource {
+    nonisolated let connection: RemoteHostConnection
+    private let retryDelay: Duration
+
+    init(connection: RemoteHostConnection, retryDelay: Duration = .milliseconds(200)) {
+        self.connection = connection
+        self.retryDelay = retryDelay
+    }
+
+    func state(projectId: String, scene: String?) async throws -> RemotePlaybackState {
+        try await playback(RemotePlaybackMethods.state, RemotePlaybackParams(projectId: projectId, scene: scene), retry: true)
+    }
+
+    func play(projectId: String) async throws -> RemotePlaybackState {
+        try await playback(RemotePlaybackMethods.play, RemotePlaybackParams(projectId: projectId))
+    }
+
+    func pause(projectId: String) async throws -> RemotePlaybackState {
+        try await playback(RemotePlaybackMethods.pause, RemotePlaybackParams(projectId: projectId))
+    }
+
+    func seek(projectId: String, time: Double) async throws -> RemotePlaybackState {
+        try await playback(RemotePlaybackMethods.seek, RemotePlaybackSeekParams(projectId: projectId, time: time))
+    }
+
+    func step(projectId: String, frames: Int) async throws -> RemotePlaybackState {
+        try await playback(RemotePlaybackMethods.step, RemotePlaybackStepParams(projectId: projectId, frames: frames))
+    }
+
+    func setResolution(projectId: String, resolution: RemotePlaybackResolution) async throws -> RemotePlaybackState {
+        try await playback(
+            RemotePlaybackMethods.setResolution,
+            RemotePlaybackResolutionParams(projectId: projectId, resolution: resolution))
+    }
+
+    func offer(_ params: RemotePreviewOfferParams) async throws {
+        _ = try await call(RemotePlaybackMethods.offer, params: try JSONValue.encode(params), retry: false)
+    }
+
+    func candidate(_ params: RemotePreviewCandidateParams) async throws {
+        _ = try await call(RemotePlaybackMethods.candidate, params: try JSONValue.encode(params), retry: false)
+    }
+
+    func setQuality(projectId: String, mode: RemotePreviewQuality) async throws {
+        let params = try JSONValue.encode(RemotePreviewQualityParams(projectId: projectId, mode: mode))
+        _ = try await call(RemotePlaybackMethods.setQuality, params: params, retry: false)
+    }
+
+    func close(projectId: String) async {
+        guard let params = try? JSONValue.encode(RemotePlaybackParams(projectId: projectId)),
+              let session = await connection.session, await !session.isClosed else { return }
+        _ = try? await session.request(RemotePlaybackMethods.close, params: params)
+    }
+
+    func events(projectId: String) async -> AsyncStream<PreviewEvent> {
+        let notifications = connection.notifications()
+        let states = connection.states()
+        let (stream, continuation) = AsyncStream.makeStream(of: PreviewEvent.self)
+        let tasks = [
+            Task {
+                for await notification in notifications {
+                    switch notification.method {
+                    case RemotePlaybackMethods.changed:
+                        guard let state = try? notification.decodeParams(as: RemotePlaybackState.self),
+                              state.projectId == projectId else { continue }
+                        continuation.yield(.changed(state))
+                    case RemotePlaybackMethods.signal:
+                        guard let signal = try? notification.decodeParams(as: RemotePreviewSignal.self),
+                              signal.projectId == projectId else { continue }
+                        continuation.yield(.signal(signal))
+                    default:
+                        continue
+                    }
+                }
+            },
+            Task {
+                // The first state is the one the connection is in now, not a change.
+                var first = true
+                for await state in states {
+                    defer { first = false }
+                    if !first, case .connected(let info) = state, info.needsResync { continuation.yield(.resync) }
+                }
+            },
+        ]
+        continuation.onTermination = { _ in
+            for task in tasks { task.cancel() }
+        }
+        return stream
+    }
+
+    @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer]) -> any PreviewPeer {
+        WebRTCPreviewPeer(iceServers: iceServers)
+    }
+
+    private func playback(_ method: String, _ params: some Encodable & Sendable, retry: Bool = false) async throws
+        -> RemotePlaybackState
+    {
+        let result = try await call(method, params: try JSONValue.encode(params), retry: retry)
+        do {
+            return try JSONValue.decode(RemotePlaybackState.self, from: result)
+        } catch {
+            throw RemoteRPCError(code: RemoteErrorCodes.internalError, message: "\(method) returned an unexpected result.")
+        }
+    }
+
+    /// Sends a request once the connection is on a session. With `retry`, a session that ends before it answers is
+    /// tried again on the next one; without, the error is the caller's, since a step or a seek must not run twice.
+    private func call(_ method: String, params: JSONValue?, retry: Bool) async throws -> JSONValue {
+        while true {
+            try await waitUntilConnected()
+            if let session = await connection.session, await !session.isClosed {
+                guard await session.supports(RemotePlaybackMethods.capability) else {
+                    throw RemotePlaybackUnsupportedError()
+                }
+                do {
+                    return try await session.request(method, params: params)
+                } catch let error as RemoteSessionClosedError {
+                    if !retry { throw error }
+                }
+            }
+            try await Task.sleep(for: retryDelay)
+        }
+    }
+
+    private func waitUntilConnected() async throws {
+        for await state in connection.states() {
+            if case .connected = state { return }
+            if case .rejected(let reason) = state { throw RemoteRejectedError(reason: reason) }
+        }
+        try Task.checkCancellation()
+        throw RemoteNotConnectedError()
+    }
+}

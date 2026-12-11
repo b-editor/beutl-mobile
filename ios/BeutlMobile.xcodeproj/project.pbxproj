@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		B3A100000000000000000062 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = B3A100000000000000000061 /* WebRTC */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		B3A1000000000000000000C1 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -39,6 +43,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B3A100000000000000000062 /* WebRTC in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -89,6 +94,9 @@
 				B3A100000000000000000012 /* BeutlMobile */,
 			);
 			name = BeutlMobile;
+			packageProductDependencies = (
+				B3A100000000000000000061 /* WebRTC */,
+			);
 			productName = BeutlMobile;
 			productReference = B3A100000000000000000011 /* BeutlMobile.app */;
 			productType = "com.apple.product-type.application";
@@ -142,6 +150,9 @@
 			);
 			mainGroup = B3A100000000000000000002;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				B3A100000000000000000060 /* XCRemoteSwiftPackageReference "WebRTC" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B3A100000000000000000003 /* Products */;
 			projectDirPath = "";
@@ -386,6 +397,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		B3A100000000000000000060 /* XCRemoteSwiftPackageReference "WebRTC" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/stasel/WebRTC";
+			requirement = {
+				kind = exactVersion;
+				version = 159.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		B3A100000000000000000061 /* WebRTC */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = B3A100000000000000000060 /* XCRemoteSwiftPackageReference "WebRTC" */;
+			productName = WebRTC;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = B3A100000000000000000001 /* Project object */;
 }
