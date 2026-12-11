@@ -6,7 +6,11 @@ import SwiftUI
 
 /// Colour roles of the feed, in Beutl's DarkBorder palette.
 enum AgentPalette {
-    static let userBubble = Color(hex: 0x222327)
+    // The user's bubble and the approval / question cards use T3 Code mobile's dark surfaces (user-bubble, card-alt and
+    // its border), which are neutral, not brand colours.
+    static let userBubble = Color(hex: 0x161616)
+    static let requestCard = Color(hex: 0x111111)
+    static let requestBorder = Color(hex: 0x191919)
     static let card = BeutlTheme.surface
     static let border = BeutlTheme.strokeStrong
     static let borderSubtle = BeutlTheme.stroke
