@@ -24,8 +24,10 @@ struct PreviewView: View {
             PreviewScrubber(model: model)
             PreviewTransport(model: model) { isFullScreen = true }
             PreviewInfoLine(model: model)
+            PreviewActionError(model: model)
             Spacer(minLength: 0)
         }
+        .animation(.easeOut(duration: 0.22), value: model.actionError)
         .padding(.horizontal, sizeClass == .regular ? 20 : 12)
         .padding(.top, 6)
         .frame(maxWidth: 1000)
@@ -100,13 +102,24 @@ private struct PreviewStatusOverlay: View {
                 .font(.footnote)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white.opacity(0.85))
-            Button("Try Again") {
-                Task { await model.retry() }
-            }
+            Button("Try Again") { model.tryAgain() }
             .buttonStyle(.glass)
             .controlSize(.small)
         }
         .frame(maxWidth: 320)
+    }
+}
+
+/// Why the last playback action failed, until it is put away.
+struct PreviewActionError: View {
+    let model: PreviewModel
+
+    var body: some View {
+        if let error = model.actionError {
+            StatusCapsule(text: error, symbol: "exclamationmark.circle", tint: BeutlTheme.missing,
+                          dismiss: { model.dismissActionError() })
+                .transition(.opacity)
+        }
     }
 }
 
@@ -326,7 +339,16 @@ struct PreviewFullScreenView: View {
         .persistentSystemOverlays(.hidden)
         .preferredColorScheme(.dark)
         .tint(BeutlTheme.accent)
+        .animation(.easeOut(duration: 0.22), value: model.actionError)
         .onChange(of: model.isPlaying, initial: true) { scheduleHide() }
+        // The timer may have run out during the scrub, which keeps the controls.
+        .onChange(of: model.scrubPosition) { _, position in
+            if position == nil { scheduleHide() }
+        }
+        // An error shows with the controls.
+        .onChange(of: model.actionError) { _, error in
+            if error != nil { setControls(true) }
+        }
         .onDisappear { hideTask?.cancel() }
     }
 
@@ -350,6 +372,7 @@ struct PreviewFullScreenView: View {
                 PreviewResolutionMenu(model: model)
             }
             Spacer()
+            PreviewActionError(model: model)
             VStack(spacing: 8) {
                 PreviewScrubber(model: model)
                 PreviewTransport(model: model, onFullScreen: nil, showsResolution: false)

@@ -144,6 +144,8 @@ actor StubPreviewSource: PreviewSource {
     }
 
     func offer(_ params: RemotePreviewOfferParams) async throws {
+        // As RemoteSession does: a cancelled task's request never goes out.
+        try Task.checkCancellation()
         await record(.offer(params), method: RemotePlaybackMethods.offer)
     }
 
@@ -297,6 +299,37 @@ struct PreviewModelTests {
         #expect(model.connectionId == "c2")
     }
 
+    @Test func anAutomaticRetryOffersAndCanRetryAgain() async throws {
+        let model = makeModel(retryDelays: [.milliseconds(1), .milliseconds(1)])
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        source.peers.last?.emit(.state(.failed))
+        try await waitUntil("the retry's offer") { await source.offers.count == 2 }
+        try await waitUntil("full quality") { await source.calls.contains(.setQuality(.full)) }
+        source.peers.last?.emit(.state(.failed))
+        try await waitUntil("the second retry's offer") { await source.offers.count == 3 }
+        #expect(await source.offers.map(\.connectionId) == ["c1", "c2", "c3"])
+    }
+
+    @Test func tryAgainStopsWhenThePreviewClosesBeforeTheStateArrives() async throws {
+        await source.setStateErrors([RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "No.")])
+        let model = makeModel()
+        let task = Task { await model.run() }
+        try await waitUntil("the failure") { if case .failed = model.loadState { true } else { false } }
+        try await waitUntil("the events") { await source.isWatching }
+
+        await source.hold(RemotePlaybackMethods.state)
+        model.tryAgain()
+        try await waitUntil("the second state") { await source.calls.count == 2 }
+        task.cancel()
+        await task.value
+        await source.release(RemotePlaybackMethods.state)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await source.offers.isEmpty)
+        #expect(source.peers.all.isEmpty)
+    }
+
     @Test func showsTheDesktopsErrorAndStopsRetryingAfterTheLastDelay() async throws {
         let model = makeModel(retryDelays: [])
         let task = try await start(model)
@@ -404,6 +437,42 @@ struct PreviewModelTests {
         #expect(seeks == [1, 3])
         #expect(model.scrubPosition == nil)
         #expect(model.position(at: clock.now) == 3)
+    }
+
+    @Test func aNewSceneDropsTheSeekWaitingForTheOneInFlight() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+        await source.hold(RemotePlaybackMethods.seek)
+
+        model.scrub(to: 1)
+        try await waitUntil("the first seek") { await source.calls.contains(.seek(1)) }
+        model.scrub(to: 3)
+        try await Task.sleep(for: .milliseconds(20))
+        await model.selectScene("Intro.scene")
+        await source.release(RemotePlaybackMethods.seek)
+        try await Task.sleep(for: .milliseconds(30))
+        let seeks = await source.calls.compactMap { if case .seek(let time) = $0 { time } else { nil } }
+        #expect(seeks == [1])
+    }
+
+    @Test func leavingStopsTheSeeksAndTheWaitForThem() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        await source.hold(RemotePlaybackMethods.seek)
+
+        model.scrub(to: 1)
+        try await waitUntil("the first seek") { await source.calls.contains(.seek(1)) }
+        model.scrub(to: 3)
+        let end = Task { await model.endScrub() }
+        task.cancel()
+        await task.value
+        end.cancel()
+        await end.value
+        await source.release(RemotePlaybackMethods.seek)
+        try await Task.sleep(for: .milliseconds(30))
+        let seeks = await source.calls.compactMap { if case .seek(let time) = $0 { time } else { nil } }
+        #expect(seeks == [1])
     }
 
     @Test func saysWhyAnActionFailed() async throws {

@@ -50,6 +50,10 @@ final class PreviewModel {
     @ObservationIgnored private var peer: (any PreviewPeer)?
     @ObservationIgnored private var peerTask: Task<Void, Never>?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
+    /// The Try Again button's attempt.
+    @ObservationIgnored private var tryAgainTask: Task<Void, Never>?
+    /// The task that sends the seeks, one at a time.
+    @ObservationIgnored private var seekTask: Task<Void, Never>?
     @ObservationIgnored private var failures = 0
     /// The desktop has taken the current offer: candidates may follow it.
     @ObservationIgnored private var offerAccepted = false
@@ -120,6 +124,10 @@ final class PreviewModel {
             await handle(event)
         }
         isRunning = false
+        tryAgainTask?.cancel()
+        tryAgainTask = nil
+        seekTask?.cancel()
+        pendingSeek = nil
         // The task is cancelled: leave, outside the cancelled task so the request goes out.
         let hadStream = connectionId != nil
         closePeer()
@@ -156,7 +164,15 @@ final class PreviewModel {
     func retry() async {
         failures = 0
         if playback == nil { await load() }
+        // The preview may have closed while the state was on its way.
+        guard isRunning, !Task.isCancelled else { return }
         if playback != nil { await startStream() }
+    }
+
+    /// Starts ``retry()`` for the Try Again button; leaving the preview cancels it.
+    func tryAgain() {
+        tryAgainTask?.cancel()
+        tryAgainTask = Task { await retry() }
     }
 
     // MARK: Actions
@@ -180,6 +196,8 @@ final class PreviewModel {
     /// Plays another scene of the project, from its start.
     func selectScene(_ path: String) async {
         guard path != playback?.scene else { return }
+        // `playback/seek` names no scene: a seek still waiting would move the new scene's playhead.
+        pendingSeek = nil
         await act { [projectId] in try await $0.state(projectId: projectId, scene: path) }
     }
 
@@ -194,7 +212,7 @@ final class PreviewModel {
     func endScrub() async {
         if let scrubPosition { await seek(to: scrubPosition) }
         while isSeeking || pendingSeek != nil {
-            try? await Task.sleep(for: .milliseconds(10))
+            do { try await Task.sleep(for: .milliseconds(10)) } catch { return }
         }
         scrubPosition = nil
     }
@@ -206,13 +224,18 @@ final class PreviewModel {
             return
         }
         isSeeking = true
-        defer { isSeeking = false }
-        var next: Double? = target
-        while let time = next {
-            pendingSeek = nil
-            await act { [projectId] in try await $0.seek(projectId: projectId, time: time) }
-            next = pendingSeek
+        // Its own task, so that leaving the preview stops it whoever started it.
+        let task = Task {
+            defer { isSeeking = false }
+            var next: Double? = target
+            while let time = next, !Task.isCancelled {
+                pendingSeek = nil
+                await act { [projectId] in try await $0.seek(projectId: projectId, time: time) }
+                next = pendingSeek
+            }
         }
+        seekTask = task
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     private func act(_ action: @Sendable (any PreviewSource) async throws -> RemotePlaybackState) async {
@@ -249,6 +272,7 @@ final class PreviewModel {
 
     private func apply(_ state: RemotePlaybackState) {
         guard state.projectId == projectId else { return }
+        if let playback, state.scene != playback.scene { pendingSeek = nil }
         playback = state
         playbackReceivedAt = clock()
     }
@@ -373,6 +397,8 @@ final class PreviewModel {
         retryTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self, self.isRunning, case .failed = self.stream else { return }
+            // Not a retry still to come: startStream() would cancel this task, and with it its own offer.
+            self.retryTask = nil
             await self.startStream()
         }
     }
