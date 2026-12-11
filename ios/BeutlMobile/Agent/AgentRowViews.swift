@@ -8,9 +8,10 @@ import SwiftUI
 enum AgentPalette {
     // The user's bubble and the approval / question cards use T3 Code mobile's dark surfaces (user-bubble, card-alt and
     // its border), which are neutral, not brand colours.
-    static let userBubble = Color(hex: 0x161616)
-    static let requestCard = Color(hex: 0x111111)
-    static let requestBorder = Color(hex: 0x191919)
+    // Semi-transparent, so the blurred frame behind the conversation shows through them.
+    static let userBubble = Color(hex: 0x161616).opacity(0.6)
+    static let requestCard = Color(hex: 0x111111).opacity(0.6)
+    static let requestBorder = Color.white.opacity(0.08)
     static let card = BeutlTheme.surface
     static let border = BeutlTheme.strokeStrong
     static let borderSubtle = BeutlTheme.stroke
