@@ -2,9 +2,18 @@ import Foundation
 
 /// Made-up desktops and a signed-in account, for screenshots and SwiftUI previews where Beutl Web is
 /// out of reach. Launch with `-BeutlFakeData <scenario>`: `approval`, `control-off`, `offline`,
-/// `connected` or `signed-out`.
+/// `connected` or `signed-out`. Add `-BeutlFakeOpen <project>[/<thread>]` to start on a project's agent screen
+/// (and on one of its threads, on a phone).
 enum FakeData {
     static var scenario: String? { UserDefaults.standard.string(forKey: "BeutlFakeData") }
+
+    /// The project, and optionally the thread, to open at launch.
+    static var openRoute: (project: String, thread: String?)? {
+        guard scenario != nil, let value = UserDefaults.standard.string(forKey: "BeutlFakeOpen"), !value.isEmpty
+        else { return nil }
+        let parts = value.split(separator: "/", maxSplits: 1).map(String.init)
+        return (parts[0], parts.count > 1 ? parts[1] : nil)
+    }
 
     static let studio = "q3J9bW1xN2Rk_8m2Yc0hZsVt4pEa6LwKfR1uXyB5gTo"
     static let laptop = "Z8xT0vC3nM6bQ1wE4rY7uI9oP2aS5dF8gH0jK3lL6zX"
@@ -33,7 +42,8 @@ enum FakeData {
             RelayPeer(role: .host, key: "k1", fingerprint: studio, name: "Studio Mac", platform: "macOS 26.2", version: "1.3.0"),
         ]
         let status = FakeRemoteControlStatus(
-            onlinePeers: peers, deviceFingerprint: phone, projects: FakeProjectListSource.sample())
+            onlinePeers: peers, deviceFingerprint: phone, projects: FakeProjectListSource.sample(),
+            agent: FakeAgentSource.sample())
         switch scenario {
         case "approval": status.states[studio] = .approvalPending
         case "control-off": status.states[studio] = .controlOff

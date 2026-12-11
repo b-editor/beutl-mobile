@@ -1,0 +1,262 @@
+import Foundation
+
+/// Builds the events of one turn of a made-up thread, timestamped a second apart.
+final class FakeTurn {
+    let threadId: String
+    let turnId: String
+    private(set) var events: [AgentTimelineEvent] = []
+    private var time: Date
+
+    init(threadId: String, turnId: String, at time: Date) {
+        self.threadId = threadId
+        self.turnId = turnId
+        self.time = time
+    }
+
+    private func stamp() -> String {
+        defer { time.addTimeInterval(1) }
+        return time.formatted(.iso8601)
+    }
+
+    @discardableResult
+    func user(_ text: String) -> Self {
+        events.append(.userMessage(AgentUserMessage(text: text, threadId: threadId, turnId: turnId, timestamp: stamp())))
+        events.append(.turnStarted(AgentTurnStarted(threadId: threadId, turnId: turnId, timestamp: stamp())))
+        return self
+    }
+
+    @discardableResult
+    func reasoning(_ text: String) -> Self {
+        events.append(.reasoningDelta(AgentReasoningDelta(text: text, threadId: threadId, turnId: turnId, timestamp: stamp())))
+        return self
+    }
+
+    @discardableResult
+    func delta(_ text: String, message: String? = nil) -> Self {
+        events.append(.assistantTextDelta(AgentAssistantTextDelta(
+            text: text, messageId: message, threadId: threadId, turnId: turnId, timestamp: stamp())))
+        return self
+    }
+
+    @discardableResult
+    func message(_ text: String, id: String? = nil) -> Self {
+        events.append(.assistantMessageCompleted(AgentAssistantMessageCompleted(
+            text: text, messageId: id, threadId: threadId, turnId: turnId, timestamp: stamp())))
+        return self
+    }
+
+    @discardableResult
+    func toolStarted(_ id: String, _ name: String, input: JSONValue? = nil) -> Self {
+        events.append(.turnPhaseChanged(AgentTurnPhaseChanged(
+            phase: "runningTool", toolName: name, threadId: threadId, turnId: turnId, timestamp: stamp())))
+        events.append(.toolCallStarted(AgentToolCallStarted(
+            toolCallId: id, toolName: name, mcpServerName: name.hasPrefix("mcp__") ? "beutl" : nil, input: input,
+            threadId: threadId, turnId: turnId, timestamp: stamp())))
+        return self
+    }
+
+    @discardableResult
+    func toolUpdated(_ id: String, _ message: String) -> Self {
+        events.append(.toolCallUpdated(AgentToolCallUpdated(
+            toolCallId: id, status: "running", message: message, threadId: threadId, turnId: turnId,
+            timestamp: stamp())))
+        return self
+    }
+
+    @discardableResult
+    func toolCompleted(_ id: String, output: String, status: String = "completed") -> Self {
+        events.append(.toolCallCompleted(AgentToolCallCompleted(
+            toolCallId: id, status: status, outputs: [RemoteToolOutputPart(type: "text", text: output)],
+            threadId: threadId, turnId: turnId, timestamp: stamp())))
+        return self
+    }
+
+    @discardableResult
+    func tool(_ id: String, _ name: String, input: JSONValue? = nil, output: String) -> Self {
+        toolStarted(id, name, input: input)
+        return toolCompleted(id, output: output)
+    }
+
+    @discardableResult
+    func plan(_ steps: [(String, String)], explanation: String? = nil) -> Self {
+        events.append(.planUpdated(AgentPlanUpdated(
+            steps: steps.map { AgentPlanUpdatedStep(text: $0.0, status: $0.1) }, explanation: explanation,
+            threadId: threadId, turnId: turnId, timestamp: stamp())))
+        return self
+    }
+
+    @discardableResult
+    func permission(_ requestId: String, tool: String, description: String? = nil) -> Self {
+        let options = [
+            AgentPermissionRequestedRequestOption(decision: "allowOnce", label: "Allow once"),
+            AgentPermissionRequestedRequestOption(decision: "allowAlways", label: "Always allow"),
+            AgentPermissionRequestedRequestOption(decision: "rejectOnce", label: "Deny"),
+        ]
+        events.append(.permissionRequested(AgentPermissionRequested(
+            request: AgentPermissionRequestedRequest(
+                requestId: requestId, threadId: threadId, turnId: turnId, toolName: tool,
+                mcpServerName: tool.hasPrefix("mcp__") ? "beutl" : nil, description: description, options: options),
+            threadId: threadId, turnId: turnId, timestamp: stamp())))
+        return self
+    }
+
+    @discardableResult
+    func permissionResolved(_ requestId: String, decision: String) -> Self {
+        events.append(.permissionResolved(AgentPermissionResolved(
+            requestId: requestId, decision: decision, threadId: threadId, turnId: turnId, timestamp: stamp())))
+        return self
+    }
+
+    @discardableResult
+    func question(_ requestId: String, _ text: String, header: String? = nil, options: [String]) -> Self {
+        events.append(.userQuestionRequested(AgentUserQuestionRequested(
+            request: AgentUserQuestionRequestedRequest(
+                requestId: requestId, threadId: threadId, turnId: turnId,
+                questions: [AgentUserQuestionRequestedRequestQuestion(
+                    id: "q1", text: text, options: options.map { AgentUserQuestionRequestedRequestQuestionOption(label: $0) },
+                    header: header)]),
+            threadId: threadId, turnId: turnId, timestamp: stamp())))
+        return self
+    }
+
+    @discardableResult
+    func questionResolved(_ requestId: String, answered: Bool = true) -> Self {
+        events.append(.userQuestionResolved(AgentUserQuestionResolved(
+            requestId: requestId, answered: answered, threadId: threadId, turnId: turnId, timestamp: stamp())))
+        return self
+    }
+
+    @discardableResult
+    func completed() -> Self {
+        events.append(.turnCompleted(AgentTurnCompleted(
+            durationMs: 42_000, model: nil, threadId: threadId, turnId: turnId, timestamp: stamp())))
+        return self
+    }
+
+    @discardableResult
+    func failed(_ error: String) -> Self {
+        events.append(.turnFailed(AgentTurnFailed(error: error, threadId: threadId, turnId: turnId, timestamp: stamp())))
+        return self
+    }
+}
+
+extension FakeAgentSource {
+    static let introThread = "7d1c2b0e-4f7a-4a43-9b3e-1f2d3c4b5a61"
+    static let gradeThread = "a3e9f1d2-6b7c-4d8e-9f0a-1b2c3d4e5f62"
+    static let musicThread = "c5b4a392-8d7e-4f6a-8b9c-0d1e2f3a4b63"
+    static let routeThread = "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a64"
+
+    /// Threads like the ones a desktop's agents leave, for the projects of ``FakeProjectListSource/sample(now:)``.
+    static func sample(now: Date = .now) -> FakeAgentSource {
+        func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+        func iso(_ date: Date) -> String { date.formatted(.iso8601) }
+        let projects = FakeProjectListSource.sampleProjects(now: now)
+
+        // Launch Teaser: a turn that ended, then one that waits for a permission.
+        let first = FakeTurn(threadId: introThread, turnId: "t-intro-1", at: ago(14))
+        first.user("Trim the dead air at the start and make the intro snappier.")
+            .reasoning("The first 1.8 s are black with room tone. The logo reveal starts at 00:00:01.92, so the cut "
+                + "should land a few frames before it.")
+            .tool("call-1", "mcp__beutl__get_scene", input: .object(["scene": "Main"]),
+                  output: "Scene \"Main\" · 1920×1080 · 30 fps · 38 elements on 9 layers")
+            .tool("call-2", "mcp__beutl__apply_edit", input: .object(["operations": .integer(6)]),
+                  output: "Trimmed 2 clips, moved 4 elements 1.8 s earlier")
+            .message("""
+                I trimmed **1.8 s** of silence from the start:
+
+                - Removed the black frames before the logo reveal
+                - Moved the music and the logo 1.8 s earlier so they stay in sync
+                - Shortened the first crossfade from 24 to 12 frames
+
+                The intro now opens on the logo at `00:00:00.12`.
+                """, id: "m-1")
+            .completed()
+
+        let second = FakeTurn(threadId: introThread, turnId: "t-intro-2", at: ago(3))
+        second.user("Now add title cards for each section. Use the brand font and keep each one under 2 seconds.")
+            .plan([
+                ("Find where each section starts", "completed"),
+                ("Build a title card from the brand preset", "inProgress"),
+                ("Place a card at each of the 4 sections", "pending"),
+                ("Export a frame to check the type", "pending"),
+            ])
+            .tool("call-3", "mcp__beutl__find_elements", input: .object(["kind": "marker"]),
+                  output: "4 markers: Intro 0:00, Features 0:14, Pricing 0:41, Outro 1:09")
+            .delta("I found four sections. I'm building the card from your **Inter Display** preset, ", message: "m-2")
+            .delta("1.6 s each with a 6-frame fade.", message: "m-2")
+            .toolStarted("call-4", "mcp__beutl__add_element", input: .object(["type": "TextBlock"]))
+            .toolUpdated("call-4", "Adding TextBlock \"Features\" at 0:14")
+            .permission("perm-1", tool: "mcp__beutl__export_frame",
+                        description: "Render frame 0:14 of Main to a PNG to check the title card")
+
+        // Color grade: an idle thread with an unread reply.
+        let grade = FakeTurn(threadId: gradeThread, turnId: "t-grade-1", at: ago(52))
+        grade.user("The B-roll looks flat next to the interview. Can you match it?")
+            .tool("call-5", "mcp__beutl__get_effects", output: "3 clips on layer 4 have no color effects")
+            .message("""
+                I added a **Color Grading** effect to the three B-roll clips and matched them to the interview:
+
+                1. Lift `-0.03`, gain `+0.06` for more contrast
+                2. Saturation `1.12`
+                3. A slight warm tint in the highlights
+
+                ```text
+                Exposure  +0.15
+                Contrast  +12
+                Temp      +280 K
+                ```
+                """, id: "m-3")
+            .completed()
+
+        // Music: answered a question, then failed.
+        let music = FakeTurn(threadId: musicThread, turnId: "t-music-1", at: ago(60 * 5))
+        music.user("Pick music for the outro.")
+            .question("q-1", "Which mood should the outro have?", header: "Mood",
+                      options: ["Upbeat", "Calm", "Cinematic"])
+            .questionResolved("q-1")
+            .tool("call-6", "WebSearch", output: "Found 12 royalty-free cinematic tracks")
+            .message("Here are three cinematic tracks that fit 18 seconds. I'll place the first one if that works.")
+            .completed()
+
+        // Kyoto Travel Vlog: a question waiting for the user.
+        let route = FakeTurn(threadId: routeThread, turnId: "t-route-1", at: ago(40))
+        route.user("Add a map animation of the route between the temples.")
+            .message("I can draw the route between Kinkaku-ji, Ryoan-ji and Arashiyama.", id: "m-5")
+            .question("q-2", "Which map style should the animation use?", header: "Map style",
+                      options: ["Satellite", "Illustrated", "Minimal line"])
+
+        func summary(
+            _ id: String, _ title: String, provider: String, model: String, state: RemoteAgentState,
+            unread: Bool, pinned: Bool = false, at: Date
+        ) -> RemoteThreadSummary {
+            RemoteThreadSummary(
+                id: id, title: title, provider: provider, isPinned: pinned, isArchived: false, isUnread: unread,
+                state: state, updatedAt: iso(at), model: model, lastActivityAt: iso(at))
+        }
+
+        let threads: [String: [Thread]] = [
+            "launch-teaser": [
+                Thread(
+                    summary: summary(introThread, "Tighten the intro and add title cards", provider: "claude",
+                                     model: "claude-opus-5-5", state: .needsApproval, unread: false, pinned: true,
+                                     at: ago(1)),
+                    events: first.events + second.events, isRunning: true),
+                Thread(
+                    summary: summary(gradeThread, "Color grade the B-roll", provider: "codex", model: "gpt-6.2",
+                                     state: .idle, unread: true, at: ago(50)),
+                    events: grade.events),
+                Thread(
+                    summary: summary(musicThread, "Pick music for the outro", provider: "claude",
+                                     model: "claude-sonnet-5-5", state: .idle, unread: false, at: ago(60 * 5)),
+                    events: music.events),
+            ],
+            "travel-vlog": [
+                Thread(
+                    summary: summary(routeThread, "Route map between the temples", provider: "claude",
+                                     model: "claude-opus-5-5", state: .needsApproval, unread: true, at: ago(39)),
+                    events: route.events, isRunning: true),
+            ],
+        ]
+        return FakeAgentSource(projects: projects, threads: threads)
+    }
+}

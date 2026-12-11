@@ -1,0 +1,411 @@
+import Foundation
+import Testing
+@testable import BeutlMobile
+
+@MainActor
+struct AgentThreadModelTests {
+    private static let project = "p"
+    private static let thread = "th"
+    private static let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private static func turn(_ id: String, minute: Double = 0) -> FakeTurn {
+        FakeTurn(threadId: thread, turnId: id, at: start.addingTimeInterval(minute * 60))
+    }
+
+    private static func summary() -> RemoteThreadSummary {
+        RemoteThreadSummary(
+            id: thread, title: "T", provider: "claude", isPinned: false, isArchived: false, isUnread: false,
+            state: .idle, updatedAt: start.formatted(.iso8601))
+    }
+
+    private func source(_ events: [AgentTimelineEvent], running: Bool = false) -> FakeAgentSource {
+        FakeAgentSource(threads: [Self.project: [
+            FakeAgentSource.Thread(summary: Self.summary(), events: events, isRunning: running),
+        ]])
+    }
+
+    /// Runs the model until `condition` holds, then leaves it running in the returned task.
+    private func start(_ model: AgentThreadModel, until condition: @escaping @MainActor () -> Bool) async -> Task<Void, Never> {
+        let task = Task { await model.run() }
+        await waitUntil(condition)
+        return task
+    }
+
+    private func waitUntil(_ condition: @MainActor () -> Bool) async {
+        for _ in 0..<500 where !condition() {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(condition())
+    }
+
+    /// The rows as short strings, a turn's work in brackets.
+    private func texts(_ model: AgentThreadModel) -> [String] {
+        model.timeline.rows.map { row in
+            switch row {
+            case .user(let message): "user:\(message.text)"
+            case .reply(let reply): "reply:\(reply.text)"
+            case .divider(let divider): "divider:\(divider.text)"
+            case .work(let section):
+                "\(section.isRunning ? "working" : "worked")[\(section.entries.map(Self.text).joined(separator: ", "))]"
+            }
+        }
+    }
+
+    private static func text(_ entry: AgentEntry) -> String {
+        switch entry {
+        case .message(let reply): "agent:\(reply.text)"
+        case .reasoning(let thought): "thought:\(thought.text)"
+        case .tool(let call): "tool:\(call.name):\(call.status.rawValue)"
+        case .toolGroup(let group): "group:\(group.label)"
+        case .plan(let plan): "plan:\(plan.progress)"
+        case .resolution(let resolution): "resolution:\(resolution.text)"
+        case .notice(let notice): "notice:\(notice.text)"
+        case .history(let history): "history:\(history.count)"
+        }
+    }
+
+    private static func turns(_ count: Int) -> [AgentTimelineEvent] {
+        (1...count).flatMap { index in
+            Self.turn("t\(index)", minute: Double(index)).user("q\(index)").message("a\(index)").completed().events
+        }
+    }
+
+    // MARK: History paging
+
+    @Test func loadsTheNewestPageThenEarlierOnes() async {
+        let source = source(Self.turns(12))
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory }
+        defer { task.cancel() }
+
+        // Ten turns to a page by default.
+        #expect(model.transcript.turns.map(\.id) == (3...12).map { "t\($0)" })
+        #expect(model.hasEarlier)
+
+        await model.loadEarlier()
+        #expect(model.transcript.turns.map(\.id) == (1...12).map { "t\($0)" })
+        #expect(!model.hasEarlier)
+        // Each turn: the message, its work (empty, so left out) and its reply.
+        #expect(texts(model).prefix(4) == ["user:q1", "reply:a1", "user:q2", "reply:a2"])
+        let requests = await source.historyRequests
+        #expect(requests.map(\.before) == [nil, model.transcript.historyStart == 0 ? 8 : -1])
+    }
+
+    @Test func joinsATurnSplitAcrossPages() async {
+        let long = Self.turn("t2", minute: 2).user("long")
+        for index in 0..<6 { long.toolStarted("c\(index)", "tool\(index)").toolCompleted("c\(index)", output: "ok") }
+        long.message("done").completed()
+        let source = source(Self.turn("t1").user("first").message("one").completed().events + long.events)
+        // The newest page cannot hold the whole long turn, so it starts inside it.
+        await source.setMaxPageEvents(10)
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory }
+        defer { task.cancel() }
+
+        #expect(model.transcript.turns.count == 1)
+        #expect(model.hasEarlier)
+
+        while model.hasEarlier { await model.loadEarlier() }
+        #expect(model.transcript.turns.map(\.id) == ["t1", "t2"])
+        #expect(model.transcript.turns[1].events.count == long.events.count)
+        // The six finished calls fold into one group in the long turn's work.
+        #expect(texts(model) == ["user:first", "reply:one", "user:long", "worked[group:Ran 6 tools]", "reply:done"])
+    }
+
+    // MARK: Live events
+
+    @Test func mergesTextDeltasIntoTheMessageBeingWritten() async {
+        let running = Self.turn("t1").user("go")
+        let source = source(running.events, running: true)
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory && model.isRunning }
+        defer { task.cancel() }
+
+        let live = Self.turn("t1", minute: 1)
+        live.delta("Hel", message: "m1").delta("lo ", message: "m1").reasoning("hm").delta("**world**")
+        await source.send(live.events, projectId: Self.project, threadId: Self.thread)
+        await waitUntil { self.texts(model).last?.contains("world") == true }
+        // Deltas with a message ID join it; a delta without one starts another message. While the turn runs,
+        // everything stays in its work.
+        #expect(texts(model) == ["user:go", "working[agent:Hello , thought:hm, agent:**world**]"])
+
+        // The completed message replaces what its deltas built.
+        let done = Self.turn("t1", minute: 2)
+        done.message("Hello there", id: "m1").completed()
+        await source.send(done.events, projectId: Self.project, threadId: Self.thread)
+        await waitUntil { !model.isRunning }
+        // The completed message replaces its deltas; the turn's last message becomes its reply, after the work.
+        // The message completed last is the reply.
+        #expect(texts(model) == ["user:go", "worked[thought:hm, agent:**world**]", "reply:Hello there"])
+        #expect(model.timeline.liveStatus == nil)
+    }
+
+    @Test func liveEventsOfANewTurnFollowTheHistory() async {
+        let source = source(Self.turns(2))
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory }
+        defer { task.cancel() }
+
+        await source.send(Self.turn("t3", minute: 9).user("next").events, projectId: Self.project, threadId: Self.thread)
+        await waitUntil { model.transcript.turns.count == 3 }
+        #expect(model.transcript.turns.map(\.id) == ["t1", "t2", "t3"])
+        #expect(model.isRunning)
+        #expect(texts(model).suffix(2) == ["user:next", "working[]"])
+        guard case .thinking? = model.timeline.liveStatus else { Issue.record("no live status"); return }
+    }
+
+    // MARK: Tool rows and cards
+
+    @Test func buildsOneRowPerToolCall() async {
+        let turn = Self.turn("t1").user("go")
+        turn.toolStarted("c1", "mcp__beutl__apply_edit").toolUpdated("c1", "Moving clips")
+        let source = source(turn.events, running: true)
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.timeline.rows.count == 2 }
+        defer { task.cancel() }
+
+        #expect(texts(model) == ["user:go", "working[tool:apply_edit:running]"])
+        guard case .work(let section) = model.timeline.rows[1], case .tool(let running) = section.entries.first else {
+            Issue.record("not a tool row")
+            return
+        }
+        #expect(running.heading == "Running apply_edit…")
+        #expect(running.serverName == "beutl")
+        #expect(running.activitySummary == "Moving clips")
+        // The running call's row says what the live status would.
+        #expect(model.timeline.liveStatus == nil)
+
+        let done = Self.turn("t1", minute: 1)
+        done.toolCompleted("c1", output: "Moved 3 clips\nand more", status: "completed")
+            .toolStarted("c2", "mcp__beutl__get_scene").toolCompleted("c2", output: "ok", status: "failed")
+            .completed()
+        await source.send(done.events, projectId: Self.project, threadId: Self.thread)
+        await waitUntil { !model.isRunning }
+        #expect(texts(model) == ["user:go", "worked[group:Ran 2 tools]"])
+        guard case .work(let ended) = model.timeline.rows[1], case .toolGroup(let group) = ended.entries.first,
+              case .tool(let completed) = group.entries.first
+        else {
+            Issue.record("not a group")
+            return
+        }
+        #expect(group.hasFailure)
+        #expect(completed.activitySummary == "Moved 3 clips")
+        #expect(completed.output == "Moved 3 clips\nand more")
+
+        let output = try? await model.toolOutput("c1")
+        #expect(output?.outputs.first?.text == "Moved 3 clips\nand more")
+    }
+
+    @Test func showsPermissionAndQuestionCardsUntilResolved() async {
+        let turn = Self.turn("t1").user("go")
+        turn.plan([("a", "completed"), ("b", "inProgress")])
+            .permission("r1", tool: "mcp__beutl__export_frame")
+            .question("r2", "Which?", options: ["A", "B"])
+        let source = source(turn.events, running: true)
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { !model.timeline.pendingPermissions.isEmpty }
+        defer { task.cancel() }
+
+        // Waiting requests take the composer's place; the work shows only the plan.
+        #expect(texts(model) == ["user:go", "working[plan:1/2]"])
+        let permission = model.timeline.pendingPermissions[0]
+        #expect(permission.question == "Allow “export_frame” to run?")
+        #expect(permission.choices.map(\.label) == ["Yes", "Yes, and don’t ask again for this session", "No"])
+        #expect(permission.choices[1].detail == "beutl")
+        #expect(model.timeline.pendingQuestion?.questions.first?.options.map(\.label) == ["A", "B"])
+        #expect(!model.canAct)
+        // Answering waits for b-editor/beutl#5540.
+        await #expect(throws: AgentCommandsUnavailableError.self) {
+            try await model.resolvePermission(permission, decision: "allowOnce")
+        }
+
+        let resolved = Self.turn("t1", minute: 1)
+        resolved.permissionResolved("r1", decision: "allowOnce").questionResolved("r2", answered: false)
+            .plan([("a", "completed"), ("b", "completed")])
+        await source.send(resolved.events, projectId: Self.project, threadId: Self.thread)
+        await waitUntil { model.timeline.pendingQuestion == nil }
+        // Once answered, a line in the work says how.
+        #expect(texts(model) == [
+            "user:go",
+            "working[plan:2/2, resolution:Allow once · export_frame, resolution:Request closed]",
+        ])
+        #expect(model.timeline.pendingPermissions.isEmpty)
+    }
+
+    @Test func choicesFollowTheDecisionsTheAgentSupports() {
+        let choices = AgentPermissionRequest.choices(supported: ["allowOnce", "rejectAlways"], serverName: nil)
+        #expect(choices.map(\.decision) == ["allowOnce", "rejectAlways"])
+        #expect(choices.map(\.label) == ["Yes", "Always reject"])
+    }
+
+    @Test func endsATurnThatStoppedWithoutSaying() {
+        let turn = Self.turn("t1").user("go").toolStarted("c1", "Bash").permission("r1", tool: "Bash")
+        let entries = turn.events.map { RemoteTimelineEntry(event: $0) }
+        let timeline = AgentTimeline.build([AgentTurn(turnId: "t1", events: entries)], isRunning: false)
+        #expect(timeline.pendingPermissions.isEmpty)
+        guard case .work(let section) = timeline.rows.last, case .tool(let call) = section.entries.first else {
+            Issue.record("no work")
+            return
+        }
+        #expect(!section.isRunning)
+        #expect(call.status == .cancelled)
+    }
+
+    @Test func showsFailuresAndDividers() {
+        let turn = Self.turn("t1").user("go").message("partial").failed("Rate limited")
+        let entries = turn.events.map { RemoteTimelineEntry(event: $0) } + [RemoteTimelineEntry(event: .contextCompacted(
+            AgentContextCompacted(threadId: Self.thread, turnId: "t1", timestamp: "2027-01-01T00:00:00Z")))]
+        let timeline = AgentTimeline.build([AgentTurn(turnId: "t1", events: entries)], isRunning: false)
+        // A failed turn has no reply: its message stays in the work, with the failure.
+        #expect(timeline.rows.count == 3)
+        guard case .work(let section) = timeline.rows[1] else { Issue.record("no work"); return }
+        #expect(section.entries.map(\.id).count == 2)
+        guard case .notice(let notice) = section.entries.last else { Issue.record("no notice"); return }
+        #expect(notice.text == "The agent turn failed.")
+        #expect(notice.detail == "Rate limited")
+        guard case .divider(let divider) = timeline.rows[2] else { Issue.record("no divider"); return }
+        #expect(divider.text == "Context compacted")
+    }
+
+    @Test func formatsDurationsAsTheDesktopDoes() {
+        #expect(AgentDuration.format(4.25, fractional: true) == "4.2s" || AgentDuration.format(4.25, fractional: true) == "4.3s")
+        #expect(AgentDuration.format(185, fractional: true) == "3m 5s")
+        #expect(AgentDuration.format(3723, fractional: false) == "1h 2m 3s")
+    }
+
+    // MARK: Resync
+
+    @Test func resyncsAfterTheDesktopStartsANewSession() async {
+        let source = source(Self.turns(12))
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory }
+        defer { task.cancel() }
+        let before = model.transcript.turns.map(\.id)
+        #expect(before == (3...12).map { "t\($0)" })
+
+        // While the phone was away: t12 got another message and 14 more turns ended, more than a page holds.
+        await source.store(Self.turn("t12", minute: 12.5).message("late").events,
+                           projectId: Self.project, threadId: Self.thread)
+        await source.store((13...26).flatMap { index in
+            Self.turn("t\(index)", minute: Double(index)).user("q\(index)").message("a\(index)").completed().events
+        }, projectId: Self.project, threadId: Self.thread)
+        await source.sendResync(projectId: Self.project)
+
+        await waitUntil { model.transcript.turns.last?.id == "t26" && model.transcript.turns.count == 24 }
+        // Held turns before the pages stay; the pages replace the rest, t12 with its new message.
+        #expect(model.transcript.turns.map(\.id) == (3...26).map { "t\($0)" })
+        // A message after the turn ended stays in its work.
+        #expect(texts(model).contains("worked[agent:late]"))
+        let subscribes = await source.subscribeCount
+        #expect(subscribes == 1)
+        let requests = await source.historyRequests
+        // The newest page, then the one before it, which reaches t12.
+        #expect(requests.count == 3)
+        #expect(requests.last?.before != nil)
+    }
+
+    @Test func keepsLiveTurnsOverOlderHistory() {
+        var transcript = AgentTranscript()
+        let live = Self.turn("t2", minute: 2).user("live").delta("streaming")
+        transcript.apply(RemoteThreadEvents(
+            threadId: Self.thread, events: live.events.map { RemoteTimelineEntry(event: $0) }, replace: true,
+            turnId: "t2"))
+        // A page read before the latest events arrived holds less of t2.
+        let page = Self.turn("t1").user("one").completed().events + Self.turn("t2", minute: 2).user("live").events
+        transcript.merge(
+            newest: [RemoteThreadHistory(events: page.map { RemoteTimelineEntry(event: $0) }, start: 0, hasMore: false)],
+            live: ["t2"])
+        #expect(transcript.turns.map(\.id) == ["t1", "t2"])
+        #expect(transcript.turns[1].events.count == live.events.count)
+    }
+
+    @Test func groupsEventsWithoutATurnWithTheTurnBefore() {
+        let events = Self.turn("t1").user("a").events
+            + [.threadModelChanged(AgentThreadModelChanged(
+                providerId: "claude", model: "m2", threadId: Self.thread, timestamp: "2027-01-01T00:00:00Z"))]
+            + Self.turn("t2").user("b").events
+        let turns = AgentTranscript.group(events.map { RemoteTimelineEntry(event: $0) })
+        #expect(turns.map(\.id) == ["t1", "t2"])
+        #expect(turns[0].events.count == 3)
+    }
+
+    @Test func skipsEventTypesItDoesNotKnow() throws {
+        let json = #"""
+        [{"event":{"type":"somethingNew","threadId":"th","timestamp":"x"}},
+         {"event":{"type":"turnStarted","threadId":"th","turnId":"t1","timestamp":"x"}}]
+        """#
+        let entries = try JSONDecoder().decode(LenientTimelineEntries.self, from: Data(json.utf8)).entries
+        #expect(entries.count == 1)
+        #expect(entries.first?.event.turnId == "t1")
+    }
+}
+
+@MainActor
+struct AgentProjectModelTests {
+    @Test func opensTheProjectAndSortsPinnedThreadsFirst() async {
+        let source = FakeAgentSource.sample(now: Date(timeIntervalSince1970: 1_800_000_000))
+        let model = AgentProjectModel(projectId: "launch-teaser", source: source)
+        await model.open()
+        #expect(model.loadState == .loaded)
+        #expect(model.threads.map(\.id) == [
+            FakeAgentSource.introThread, FakeAgentSource.gradeThread, FakeAgentSource.musicThread,
+        ])
+        #expect(AgentThreadRow(thread: model.threads[0]).providerLine == "Claude Code · claude-opus-5-5")
+        let opens = await source.openCount
+        #expect(opens == 1)
+    }
+
+    @Test func reportsAProjectItCannotOpen() async {
+        let model = AgentProjectModel(projectId: "nope", source: FakeAgentSource())
+        await model.open()
+        guard case .failed = model.loadState else {
+            Issue.record("expected a failure")
+            return
+        }
+    }
+
+    @Test func closesTheProjectWhenTheScreenGoes() async {
+        let source = FakeAgentSource.sample()
+        let model = AgentProjectModel(projectId: "launch-teaser", source: source)
+        let task = Task { await model.run() }
+        for _ in 0..<200 where model.loadState != .loaded { try? await Task.sleep(for: .milliseconds(5)) }
+        task.cancel()
+        await task.value
+        for _ in 0..<200 where await source.closeCount == 0 { try? await Task.sleep(for: .milliseconds(5)) }
+        let closes = await source.closeCount
+        #expect(closes == 1)
+    }
+}
+
+struct MarkdownBlockTests {
+    @Test func splitsBlocks() {
+        let blocks = MarkdownBlock.parse("""
+            # Title
+            Some **bold** text
+            on two lines.
+
+            - one
+            - two
+              continued
+            1. first
+
+            ```swift
+            let x = 1
+            ```
+            > quoted
+            """)
+        #expect(blocks == [
+            .heading(level: 1, text: "Title"),
+            .paragraph("Some **bold** text\non two lines."),
+            .listItem(marker: "•", text: "one", indent: 0),
+            .listItem(marker: "•", text: "two\ncontinued", indent: 0),
+            .listItem(marker: "1.", text: "first", indent: 0),
+            .code(language: "swift", text: "let x = 1"),
+            .quote("quoted"),
+        ])
+    }
+
+    @Test func keepsAnUnclosedFenceAsCode() {
+        #expect(MarkdownBlock.parse("```\nwriting") == [.code(language: nil, text: "writing")])
+    }
+}
