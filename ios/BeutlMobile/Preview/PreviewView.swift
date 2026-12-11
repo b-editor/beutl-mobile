@@ -1,25 +1,43 @@
 import SwiftUI
 
 /// The project's preview: the picture the desktop streams, with the playback controls under it. Runs the model while
-/// it is on screen; leaving it closes the stream.
+/// it is active; leaving it closes the stream.
+///
+/// The project screen keeps it laid out, inactive, beside the agent, so the swipe between them can slide it in and
+/// move the shared picture to the player's frame, which it reports through `onPlayerFrame`. Until
+/// `liveOpacity` reaches 1 the player draws only its stream over that picture.
 struct PreviewView: View {
     let model: PreviewModel
+    var isActive = true
+    /// How much of the live video shows over the shared picture.
+    var liveOpacity = 1.0
+    /// Receives the player's frame in global coordinates whenever it moves.
+    var onPlayerFrame: ((CGRect) -> Void)?
     @State private var isFullScreen = false
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    init(model: PreviewModel, startsFullScreen: Bool = false) {
+    init(
+        model: PreviewModel, isActive: Bool = true, liveOpacity: Double = 1, startsFullScreen: Bool = false,
+        onPlayerFrame: ((CGRect) -> Void)? = nil
+    ) {
         self.model = model
+        self.onPlayerFrame = onPlayerFrame
+        self.isActive = isActive
+        self.liveOpacity = liveOpacity
         _isFullScreen = State(initialValue: startsFullScreen)
     }
 
     var body: some View {
         VStack(spacing: 10) {
-            PreviewStage(model: model)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            PreviewStage(model: model, pictureOpacity: liveOpacity, showsStatus: isActive)
+                .clipShape(
+                    RoundedRectangle(cornerRadius: ProjectSwitchTransition.playerCornerRadius, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: ProjectSwitchTransition.playerCornerRadius, style: .continuous)
                         .strokeBorder(BeutlTheme.border)
+                        .opacity(liveOpacity)
                 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onPlayerFrame?($0) }
                 .layoutPriority(1)
             PreviewScrubber(model: model)
             PreviewTransport(model: model) { isFullScreen = true }
@@ -35,7 +53,9 @@ struct PreviewView: View {
         .padding(.top, 6)
         .frame(maxWidth: 1000)
         .frame(maxWidth: .infinity)
-        .task { await model.run() }
+        .task(id: isActive) {
+            if isActive { await model.run() }
+        }
         .fullScreenCover(isPresented: $isFullScreen) {
             PreviewFullScreenView(model: model)
         }
@@ -45,12 +65,30 @@ struct PreviewView: View {
 /// The picture in its scene's aspect ratio, with what the stream is doing over it.
 struct PreviewStage: View {
     let model: PreviewModel
+    /// How much of the stream shows. Below 1, or with nothing streamed yet, what is behind the stage shows through:
+    /// the project screen's shared picture.
+    var pictureOpacity: Double?
+    var showsStatus = true
 
     var body: some View {
         ZStack {
-            Color.black
-            PreviewPictureView(model: model)
-            PreviewStatusOverlay(model: model)
+            // Holds the stage's size while nothing is drawn on it.
+            Color.clear
+            if let pictureOpacity {
+                if model.picture.isSome {
+                    ZStack {
+                        Color.black
+                        PreviewPictureView(model: model)
+                    }
+                    .opacity(pictureOpacity)
+                }
+            } else {
+                Color.black
+                PreviewPictureView(model: model)
+            }
+            if showsStatus {
+                PreviewStatusOverlay(model: model)
+            }
         }
         .aspectRatio(model.aspectRatio, contentMode: .fit)
     }
