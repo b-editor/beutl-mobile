@@ -2,10 +2,10 @@
 
 ## T3 Code
 
-The layout of the agent screen's thread (`ios/BeutlMobile/Agent/AgentRowViews.swift`, `AgentThreadView.swift` and
-the thread rows in `AgentProjectView.swift`) follows the mobile app of T3 Code (https://github.com/pingdotgg/t3code,
-`apps/mobile`): its structure, spacing, corner radii and type sizes. No code, assets, icons, fonts, colours or names of
-T3 Code are used; T3 Code's trademarks are not covered by its licence and are not used here.
+The layout of the agent screen's thread (`ios/BeutlMobile/Agent/AgentRowViews.swift` and `AgentThreadView.swift`)
+follows the mobile app of T3 Code (https://github.com/pingdotgg/t3code, `apps/mobile`): its structure, spacing, corner
+radii and type sizes. No code, assets, icons, fonts, colours or names of T3 Code are used; T3 Code's trademarks are not
+covered by its licence and are not used here.
 
     MIT License
 

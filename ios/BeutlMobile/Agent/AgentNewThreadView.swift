@@ -1,50 +1,5 @@
 import SwiftUI
 
-/// Opens a new thread's draft in the project shown.
-struct AgentNewThreadRoute: Hashable {}
-
-/// A new thread on a phone: its draft until the first message makes it, then the thread itself, in the same place so
-/// going back returns to the list.
-struct AgentNewThreadScreen: View {
-    let project: AgentProjectModel
-    let backdrop: any AgentBackdropSource
-    @State private var draft: AgentNewThreadModel
-    @State private var threadId: String?
-
-    init(project: AgentProjectModel, backdrop: any AgentBackdropSource) {
-        self.project = project
-        self.backdrop = backdrop
-        _draft = State(initialValue: project.makeNewThread())
-    }
-
-    var body: some View {
-        if let threadId {
-            AgentThreadScreen(project: project, threadId: threadId, backdrop: backdrop)
-        } else {
-            AgentNewThreadView(model: draft, project: project) { threadId = $0 }
-                .background { AgentBackdropView(source: backdrop) }
-                .navigationTitle("New Thread")
-                .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-}
-
-/// A thread's screen on a phone, with its title and provider in the navigation bar.
-struct AgentThreadScreen: View {
-    let project: AgentProjectModel
-    let threadId: String
-    let backdrop: any AgentBackdropSource
-
-    var body: some View {
-        let summary = project.thread(threadId)
-        AgentThreadView(model: project.threadModel(for: threadId), threadModelName: summary?.model)
-            .background { AgentBackdropView(source: backdrop) }
-            .navigationTitle(summary.map { AgentThreadRow(thread: $0).title } ?? String(localized: "New Thread"))
-            .navigationSubtitle(summary.map { AgentThreadRow(thread: $0).providerLine } ?? "")
-            .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
 /// A thread not started yet: what it will run on, then the composer, whose model control chooses the provider, the
 /// model and the effort, as T3 Code's mobile app starts a thread (MIT, see THIRD_PARTY_NOTICES.md).
 struct AgentNewThreadView: View {

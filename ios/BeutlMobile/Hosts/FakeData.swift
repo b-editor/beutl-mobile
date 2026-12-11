@@ -3,7 +3,7 @@ import Foundation
 /// Made-up desktops and a signed-in account, for screenshots and SwiftUI previews where Beutl Web is
 /// out of reach. Launch with `-BeutlFakeData <scenario>`: `approval`, `control-off`, `offline`,
 /// `connected` or `signed-out`. Add `-BeutlFakeOpen <project>[/<thread>]` to start on a project's agent screen
-/// (and on one of its threads, on a phone).
+/// (and on one of its threads).
 enum FakeData {
     static var scenario: String? { UserDefaults.standard.string(forKey: "BeutlFakeData") }
 
