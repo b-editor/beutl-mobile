@@ -17,13 +17,10 @@ struct ProjectListView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(BeutlTheme.background)
                 .navigationTitle("Projects")
-                .toolbar {
-                    // HOST PICKER (#4): the desktop this list comes from, and switching to
-                    // another one, goes here. A fixed label until sign-in and hosts land.
-                    ToolbarItem(placement: .topBarLeading) {
-                        HostPickerPlaceholder()
-                    }
-                }
+                // The desktop this list comes from, switching to another one, and why its
+                // projects cannot be shown (#4).
+                .safeAreaInset(edge: .top) { HostStatusBanner() }
+                .toolbar { ToolbarItem(placement: .topBarLeading) { HostPicker() } }
                 .searchable(text: $model.searchText, prompt: "Search projects")
                 .navigationDestination(for: ProjectRoute.self) { route in
                     if let project = model.projects[route.id] {
@@ -130,22 +127,10 @@ private struct SectionHeader: View {
     }
 }
 
-/// Where #4's host picker goes: the current desktop, with a menu to switch.
-private struct HostPickerPlaceholder: View {
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "desktopcomputer")
-            Text("Desktop")
-        }
-        .font(.subheadline.weight(.medium))
-        .foregroundStyle(BeutlTheme.textPrimary)
-        .padding(.horizontal, 6)
-        .fixedSize()
-            .accessibilityHint("Switching desktops comes later.")
-    }
-}
-
 #Preview {
+    let (account, hosts) = FakeData.make()
     ProjectListView(source: FakeProjectListSource.sample())
+        .environment(account)
+        .environment(hosts)
         .preferredColorScheme(.dark)
 }
