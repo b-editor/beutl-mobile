@@ -38,12 +38,15 @@ final class ThumbnailBackdropSource: AgentBackdropSource {
 /// Draws an ``AgentBackdropSource`` across the screen, under the bars.
 struct AgentBackdropView: View {
     let source: any AgentBackdropSource
+    /// On the preview the picture is the stream itself, so the blurred copy and its dimming give way to black, as in
+    /// the concept mock.
+    var isCleared = false
 
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                BeutlTheme.background
-                if let image = source.image {
+                (isCleared ? Color.black : BeutlTheme.background)
+                if !isCleared, let image = source.image {
                     Image(uiImage: image)
                         .resizable()
                         .aspectRatio(contentMode: .fill)
@@ -58,8 +61,10 @@ struct AgentBackdropView: View {
                 LinearGradient(
                     colors: [.black.opacity(0.42), .black.opacity(0.58), .black.opacity(0.72)],
                     startPoint: .top, endPoint: .bottom)
+                    .opacity(isCleared ? 0 : 1)
             }
             .animation(.easeOut(duration: 0.4), value: source.image)
+            .animation(.easeInOut(duration: 0.3), value: isCleared)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
