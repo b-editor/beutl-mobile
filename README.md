@@ -44,7 +44,7 @@ xcodebuild test -project BeutlMobile.xcodeproj -scheme BeutlMobile \
   -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO
 ```
 
-To run it on a device, choose your own team under Signing & Capabilities. The bundle ID is `net.beutl.mobile`.
+To run it on a device, choose your own team under Signing & Capabilities. The bundle ID is `net.beditor.beutl-mobile`.
 
 ## Protocol types
 
@@ -87,7 +87,7 @@ The TestFlight workflow reads these repository secrets, which a maintainer sets 
 | `APPLE_TEAM_ID` | The Apple Developer team ID |
 | `IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64` | The Apple Distribution certificate and its private key, exported as `.p12` and base64-encoded |
 | `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | The password of that `.p12` |
-| `IOS_APPSTORE_PROFILE_BASE64` | An App Store provisioning profile for `net.beutl.mobile`, base64-encoded |
+| `IOS_APPSTORE_PROFILE_BASE64` | An App Store provisioning profile for `net.beditor.beutl-mobile`, base64-encoded |
 | `APP_STORE_CONNECT_API_KEY_ID` | The key ID of an App Store Connect API key (App Manager role or higher) |
 | `APP_STORE_CONNECT_API_ISSUER_ID` | The issuer ID of that key |
 | `APP_STORE_CONNECT_API_KEY_P8` | The contents of that key's `.p8` file |
