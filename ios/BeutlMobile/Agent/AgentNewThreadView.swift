@@ -28,8 +28,8 @@ struct AgentNewThreadView: View {
                         text: $model.draft, placeholder: String(localized: "Ask anything"),
                         isSending: model.isStarting, canSend: model.provider?.isAvailable == true,
                         onSend: start
-                    ) {
-                        ProviderModelMenu(model: model)
+                    ) { form in
+                        ProviderModelMenu(model: model, form: form)
                     }
                     .padding(.horizontal, 12)
                 }
@@ -81,9 +81,11 @@ struct AgentNewThreadView: View {
     }
 }
 
-/// The composer's model control in a new thread: a menu of each provider's models, and the model's efforts.
+/// The composer's model control in a new thread: a menu of each provider's models, and the model's efforts; its face
+/// shows the chosen model and effort.
 struct ProviderModelMenu: View {
     @Bindable var model: AgentNewThreadModel
+    var form: AgentComposerForm
 
     var body: some View {
         Menu {
@@ -113,10 +115,11 @@ struct ProviderModelMenu: View {
                 .pickerStyle(.menu)
             }
         } label: {
-            Image(systemName: "cpu")
-                .font(.system(size: 16))
-                .frame(width: 44, height: 44)
+            AgentModelControlLabel(
+                providerId: model.providerId,
+                label: AgentModelLabel(name: model.model?.name, effort: model.effort), form: form)
         }
+        .buttonStyle(.plain)
         // The desktop's order, even when the menu opens upwards from the composer.
         .menuOrder(.fixed)
         .disabled(model.providers.isEmpty)

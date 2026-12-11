@@ -7,6 +7,8 @@ struct AgentThreadView: View {
     @Bindable var model: AgentThreadModel
     /// The model the thread runs on, from the project's threads, for the composer's model control.
     var threadModelName: String?
+    /// The provider the thread runs on, from the project's threads, for the model control's mark.
+    var threadProviderId: String?
     /// Disclosure rows the user opened (finished turns, thoughts, tool calls, groups).
     @State private var expanded: Set<String> = []
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -132,9 +134,10 @@ struct AgentThreadView: View {
                         ? String(localized: "Ask anything") : String(localized: "Send feedback to decline this request"),
                     isRunning: model.isRunning, isSending: model.isSending || model.isStopping,
                     onSend: { Task { await model.send() } }, onStop: { Task { await model.stop() } }
-                ) {
+                ) { form in
                     if let modelName = model.timeline.model ?? threadModelName {
-                        ThreadModelMenu(modelName: modelName, effort: model.timeline.effort)
+                        ThreadModelMenu(
+                            providerId: threadProviderId, modelName: modelName, effort: model.timeline.effort, form: form)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -453,105 +456,5 @@ struct QuestionCard: View {
     private func submit() {
         let answers = Dictionary(uniqueKeysWithValues: request.questions.map { ($0.id, answers(for: $0)) })
         Task { await model.answer(request, answers: answers) }
-    }
-}
-
-// MARK: Composer
-
-/// The message field: a glass pill with attach, the text, the model, dictation, and send (stop while a turn runs and
-/// nothing is typed), as T3 Code's mobile composer.
-struct AgentComposer<ModelControl: View>: View {
-    @Binding var text: String
-    var placeholder: String
-    var isRunning = false
-    /// A message or a Stop is on its way.
-    var isSending = false
-    /// Whether a message can be sent at all, such as once a provider is chosen.
-    var canSend = true
-    var onSend: () -> Void
-    var onStop: () -> Void = {}
-    @ViewBuilder var modelControl: ModelControl
-    @FocusState private var isFocused: Bool
-
-    private var textIsEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 0) {
-            Menu {
-                Button("Add files", systemImage: "paperclip") {}
-                Button("Attach current frame", systemImage: "photo") {}
-                Button("Attach scene context", systemImage: "film") {}
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 20, weight: .regular))
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Add")
-            TextField(placeholder, text: $text, axis: .vertical)
-                .lineLimit(1...4)
-                .focused($isFocused)
-                .foregroundStyle(BeutlTheme.textPrimary)
-                .frame(minHeight: 36)
-                .padding(.vertical, 4)
-            modelControl
-            Button {
-                isFocused = true
-            } label: {
-                Image(systemName: "mic")
-                    .font(.system(size: 16))
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Dictate")
-            sendButton
-        }
-        .foregroundStyle(AgentPalette.muted)
-        .padding(.vertical, 2)
-        .padding(.horizontal, 2)
-        .glassEffect(.regular, in: .rect(cornerRadius: 27, style: .continuous))
-    }
-
-    @ViewBuilder
-    private var sendButton: some View {
-        let stops = isRunning && textIsEmpty
-        let isActive = stops || (!textIsEmpty && canSend)
-        Button {
-            if stops { onStop() } else { onSend() }
-        } label: {
-            ZStack {
-                if isSending {
-                    ProgressView().controlSize(.small).tint(.white)
-                } else {
-                    Image(systemName: stops ? "stop.fill" : "arrow.up")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white.opacity(isActive ? 1 : 0.38))
-                }
-            }
-            .frame(width: 30, height: 30)
-            .background(stops ? BeutlTheme.missing : (isActive ? BeutlTheme.accent : Color.white.opacity(0.12)),
-                        in: .circle)
-            .frame(width: 44, height: 44)
-        }
-        .buttonStyle(.plain)
-        .disabled(isSending || !isActive)
-        .accessibilityLabel(stops ? "Stop turn" : "Send")
-    }
-}
-
-/// The composer's model control in a thread: the model and effort the thread runs on.
-struct ThreadModelMenu: View {
-    let modelName: String
-    var effort: String?
-
-    var body: some View {
-        Menu {
-            Text(modelName)
-            if let effort { Text(AgentEffort.label(effort)) }
-        } label: {
-            Image(systemName: "cpu")
-                .font(.system(size: 16))
-                .frame(width: 44, height: 44)
-        }
-        .accessibilityLabel("Model")
-        .accessibilityValue(modelName)
     }
 }
