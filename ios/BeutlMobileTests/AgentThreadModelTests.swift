@@ -220,11 +220,6 @@ struct AgentThreadModelTests {
         #expect(permission.choices.map(\.label) == ["Yes", "Yes, and don’t ask again for this session", "No"])
         #expect(permission.choices[1].detail == "beutl")
         #expect(model.timeline.pendingQuestion?.questions.first?.options.map(\.label) == ["A", "B"])
-        #expect(!model.canAct)
-        // Answering waits for b-editor/beutl#5540.
-        await #expect(throws: AgentCommandsUnavailableError.self) {
-            try await model.resolvePermission(permission, decision: "allowOnce")
-        }
 
         let resolved = Self.turn("t1", minute: 1)
         resolved.permissionResolved("r1", decision: "allowOnce").questionResolved("r2", answered: false)

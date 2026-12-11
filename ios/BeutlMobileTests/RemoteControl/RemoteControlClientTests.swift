@@ -251,6 +251,68 @@ struct RemoteControlClientTests {
         await stop(client)
     }
 
+    // MARK: Acting on threads
+
+    @Test func sendsThreadActionsOverTheConnection() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let host = await makeHost(capabilities: ["projects", "threads", "threads.write"])
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let responder = Responder(host: host) { method, _ in
+            switch method {
+            case "agents/providers": try! JSONValue.encode(FakeAgentSource.sampleProviders)
+            case "threads/create": try! JSONValue.encode(RemoteThreadCreated(threadId: "th2"))
+            case "threads/send": try! JSONValue.encode(RemoteThreadSent(isQueued: true))
+            default: .null
+            }
+        }
+        let source = client.agentSource(forHost: fingerprint)
+        client.connect(toHost: fingerprint)
+
+        #expect(try await source.providers().defaultProviderId == "claude")
+        #expect(try await source.createThread(
+            projectId: "p", providerId: "codex", model: "gpt-6.2", reasoningEffort: nil) == "th2")
+        #expect(try await source.send(projectId: "p", threadId: "th2", text: "Hi").isQueued == true)
+        try await source.respondPermission(projectId: "p", threadId: "th2", requestId: "r1", decision: .rejectAlways)
+        try await source.answerQuestion(projectId: "p", threadId: "th2", requestId: "r2", answers: ["q1": ["A", "B"]])
+        try await source.cancelTurn(projectId: "p", threadId: "th2")
+
+        var sent: [String: JSONValue] = [:]
+        for _ in 0..<6 {
+            let request = try await next(responder.requests)
+            guard case .string(let method)? = request["method"] else { continue }
+            sent[method] = request["params"] ?? .null
+        }
+        #expect(sent["threads/create"] == .object([
+            "projectId": "p", "providerId": "codex", "model": "gpt-6.2",
+        ]))
+        #expect(sent["threads/send"] == .object(["projectId": "p", "threadId": "th2", "text": "Hi"]))
+        #expect(sent["threads/respondPermission"] == .object([
+            "projectId": "p", "threadId": "th2", "requestId": "r1", "decision": "rejectAlways",
+        ]))
+        #expect(sent["threads/answerQuestion"] == .object([
+            "projectId": "p", "threadId": "th2", "requestId": "r2", "answers": .object(["q1": .array(["A", "B"])]),
+        ]))
+        #expect(sent["threads/cancelTurn"] == .object(["projectId": "p", "threadId": "th2"]))
+        _ = responder
+        await stop(client)
+    }
+
+    @Test func saysWhenTheDesktopTakesNoActionsFromPhones() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let host = await makeHost(capabilities: ["projects", "threads"])
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let source = client.agentSource(forHost: fingerprint)
+        client.connect(toHost: fingerprint)
+        await #expect(throws: RemoteThreadActionsUnsupportedError.self) {
+            _ = try await source.send(projectId: "p", threadId: "th", text: "Hi")
+        }
+        await stop(client)
+    }
+
     @Test func theModelShowsTheDesktopsProjects() async throws {
         let client = makeClient()
         client.setActive(true)

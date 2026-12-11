@@ -146,6 +146,23 @@ extension FakeAgentSource {
     static let musicThread = "c5b4a392-8d7e-4f6a-8b9c-0d1e2f3a4b63"
     static let routeThread = "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a64"
 
+    /// Providers as a desktop with Claude Code and Codex set up lists them.
+    static let sampleProviders = RemoteAgentProviders(
+        providers: [
+            RemoteAgentProvider(id: "claude", name: "Claude Code", isAvailable: true, models: [
+                RemoteAgentModel(id: "claude-opus-5-5", name: "Claude Opus 5.5", reasoningEfforts: ["low", "medium", "high"],
+                                 defaultReasoningEffort: "high", isDefault: true),
+                RemoteAgentModel(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5",
+                                 reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "medium"),
+                RemoteAgentModel(id: "claude-haiku-5-5", name: "Claude Haiku 5.5", reasoningEfforts: []),
+            ]),
+            RemoteAgentProvider(id: "codex", name: "Codex", isAvailable: true, models: [
+                RemoteAgentModel(id: "gpt-6.2", name: "GPT-6.2", reasoningEfforts: ["low", "medium", "high", "xhigh"],
+                                 defaultReasoningEffort: "medium", isDefault: true),
+            ]),
+        ],
+        defaultProviderId: "claude", defaultPermissionMode: .supervised)
+
     /// Threads like the ones a desktop's agents leave, for the projects of ``FakeProjectListSource/sample(now:)``.
     static func sample(now: Date = .now) -> FakeAgentSource {
         func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
