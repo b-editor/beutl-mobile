@@ -8,10 +8,9 @@ import SwiftUI
 enum AgentPalette {
     // The user's bubble and the approval / question cards use T3 Code mobile's dark surfaces (user-bubble, card-alt and
     // its border), which are neutral, not brand colours.
-    // The user's bubble and the approval / question cards are Liquid Glass over the blurred frame, tinted with
-    // T3 Code mobile's dark neutral surfaces so the text keeps its contrast.
-    static let userBubbleTint = Color(hex: 0x161616).opacity(0.35)
-    static let requestCardTint = Color(hex: 0x111111).opacity(0.35)
+    // The user's bubble and the approval / question cards share the code block's surface: the system's quaternary
+    // fill, a light translucent layer over the blurred frame, with no border.
+    static let surface = AnyShapeStyle(.fill.quaternary)
     static let card = BeutlTheme.surface
     static let border = BeutlTheme.strokeStrong
     static let borderSubtle = BeutlTheme.stroke
@@ -60,7 +59,7 @@ private struct UserMessageRow: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .glassEffect(.regular.tint(AgentPalette.userBubbleTint), in: .rect(cornerRadius: 20, style: .continuous))
+            .background(AgentPalette.surface, in: .rect(cornerRadius: 20, style: .continuous))
             if let time = message.time {
                 MessageTime(time: time)
                     .padding(.trailing, 2)

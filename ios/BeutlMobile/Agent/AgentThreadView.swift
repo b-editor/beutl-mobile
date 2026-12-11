@@ -199,7 +199,7 @@ private struct RequestCard<Content: View>: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(AgentPalette.requestCardTint), in: .rect(cornerRadius: 20, style: .continuous))
+        .background(AgentPalette.surface, in: .rect(cornerRadius: 20, style: .continuous))
     }
 }
 
