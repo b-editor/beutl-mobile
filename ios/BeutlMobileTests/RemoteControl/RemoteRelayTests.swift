@@ -161,6 +161,7 @@ struct RemoteRelayTests {
     }
 }
 
+@Suite(.timeLimit(.minutes(1)))
 struct RemoteHostConnectionTests {
     let relay = FakeRelay()
     let host = FakeHost()
@@ -175,7 +176,9 @@ struct RemoteHostConnectionTests {
 
     private func makeConnection(_ relayClient: RemoteRelayClient) async -> RemoteHostConnection {
         var options = RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: "0.1.0"), capabilities: ["threads"])
-        options.handshakeTimeout = .seconds(5)
+        // No test here is about the handshake timeout, which is wall-clock time: long enough that a stalled runner
+        // cannot reach it, so a stuck handshake fails on the suite's time limit instead.
+        options.handshakeTimeout = .seconds(300)
         return RemoteHostConnection(
             relay: relayClient, identity: identity, hostFingerprint: await host.publicKey.fingerprint, options: options,
             approvalRetry: .milliseconds(10), sleep: sleeps.sleep)

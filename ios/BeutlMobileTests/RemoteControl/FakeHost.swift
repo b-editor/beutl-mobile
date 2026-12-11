@@ -5,23 +5,27 @@ struct TimedOut: Error, CustomStringConvertible {
     let description: String
 }
 
+/// How many 5 ms polls the waits below make before they give up: about 5 s on an idle machine. They count polls
+/// rather than wall-clock time, because the CI runner (3 cores, busy with the simulator's own daemons just after it
+/// boots) can starve the test process for many seconds; a stall then costs one poll, not the whole budget.
+let pollBudget = 1000
+
 /// Polls until the condition holds, for state that changes on other tasks.
-func eventually(
-    _ what: String = "condition", timeout: Duration = .seconds(5), _ condition: @Sendable () async -> Bool
-) async throws {
-    let deadline = ContinuousClock.now + timeout
+func eventually(_ what: String = "condition", _ condition: @Sendable () async -> Bool) async throws {
+    var polls = 0
     while !(await condition()) {
-        guard ContinuousClock.now < deadline else { throw TimedOut(description: "Timed out waiting for \(what).") }
+        guard polls < pollBudget else { throw TimedOut(description: "Timed out waiting for \(what).") }
+        polls += 1
         try await Task.sleep(for: .milliseconds(5))
     }
 }
 
-/// Waits for the next value of a queue, failing after a timeout.
-func next<T: Sendable>(_ queue: AsyncQueue<T>, timeout: Duration = .seconds(5)) async throws -> T {
+/// Waits for the next value of a queue, failing after ``pollBudget`` polls without one.
+func next<T: Sendable>(_ queue: AsyncQueue<T>) async throws -> T {
     try await withThrowingTaskGroup(of: T?.self) { group in
         group.addTask { await queue.next() }
         group.addTask {
-            try await Task.sleep(for: timeout)
+            for _ in 0..<pollBudget { try await Task.sleep(for: .milliseconds(5)) }
             return nil
         }
         defer { group.cancelAll() }

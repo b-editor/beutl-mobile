@@ -2,13 +2,16 @@ import Foundation
 import Testing
 @testable import BeutlMobile
 
+@Suite(.timeLimit(.minutes(1)))
 struct RemoteSessionTests {
     let host = FakeHost()
     let identity = RemoteIdentity.generate()
 
     private func makeClient(capabilities: [String] = ["threads", "playback"]) async -> RemoteClient {
         var options = RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: "1.0"), capabilities: capabilities)
-        options.handshakeTimeout = .seconds(5)
+        // No test here is about the handshake timeout, which is wall-clock time: long enough that a stalled runner
+        // cannot reach it, so a stuck handshake fails on the suite's time limit instead.
+        options.handshakeTimeout = .seconds(300)
         options.session.ackDelay = .milliseconds(20)
         return RemoteClient(identity: identity, host: await host.publicKey, options: options)
     }
