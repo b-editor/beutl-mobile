@@ -103,7 +103,9 @@ struct AgentProjectView: View {
         case .loaded:
             switch model.selection {
             case .thread(let id):
-                AgentThreadView(model: model.threadModel(for: id), threadModelName: model.thread(id)?.model)
+                AgentThreadView(
+                    model: model.threadModel(for: id), threadModelName: model.thread(id)?.model,
+                    threadProviderId: model.thread(id)?.provider)
                     .id(id)
             case .newThread:
                 if let draft = model.newThread {
