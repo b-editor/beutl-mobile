@@ -1,0 +1,152 @@
+import Foundation
+import Observation
+import UIKit
+
+/// The remote control client the screens use: this phone's relay socket, the desktop the user picked and that
+/// desktop's project list. It implements ``RemoteControlStatus`` on ``RemoteRelayClient`` and
+/// ``RemoteHostConnection``.
+///
+/// The relay runs only while ``setActive(_:)`` says so, which the app does while it is in the foreground and signed
+/// in. One desktop is connected at a time; picking another stops the connection to the first.
+@MainActor
+@Observable
+final class RemoteControlClient: RemoteControlStatus {
+    private(set) var onlinePeers: [RelayPeer] = []
+    let deviceFingerprint: String?
+    /// The desktop the user picked, connected or not.
+    private(set) var selectedHost: String?
+    private var selectedState: HostControlState = .idle
+
+    @ObservationIgnored let relay: RemoteRelayClient
+    @ObservationIgnored private let identity: RemoteIdentity
+    @ObservationIgnored private let options: RemoteClientOptions
+    @ObservationIgnored private let approvalRetry: Duration
+    @ObservationIgnored private let backoff: [Duration]
+    @ObservationIgnored private var connection: RemoteHostConnection?
+    @ObservationIgnored private var sources: [String: RemoteProjectListSource] = [:]
+    @ObservationIgnored private var stateTask: Task<Void, Never>?
+    @ObservationIgnored private var peersTask: Task<Void, Never>?
+    /// The last change of the relay's activity; the next one waits for it, so they apply in order.
+    @ObservationIgnored private var activation: Task<Void, Never>?
+
+    init(
+        identity: RemoteIdentity, relay: RemoteRelayClient, options: RemoteClientOptions,
+        approvalRetry: Duration = .seconds(5),
+        backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30)]
+    ) {
+        self.identity = identity
+        self.relay = relay
+        self.approvalRetry = approvalRetry
+        self.backoff = backoff
+        var options = options
+        if !options.capabilities.contains(RemoteProjectMethods.capability) {
+            options.capabilities.append(RemoteProjectMethods.capability)
+        }
+        self.options = options
+        deviceFingerprint = identity.publicKey.fingerprint
+        let updates = relay.peerUpdates()
+        peersTask = Task { [weak self] in
+            for await peers in updates {
+                self?.onlinePeers = peers.compactMap(Self.peer)
+            }
+        }
+    }
+
+    isolated deinit {
+        peersTask?.cancel()
+        stateTask?.cancel()
+    }
+
+    /// The client for the app: this phone's key from the Keychain and the account's DPoP-bound token on the relay
+    /// request. Returns nil when the key cannot be read or made.
+    static func make(account: AccountSession, identities: any RemoteIdentityStore = KeychainRemoteIdentityStore())
+        -> RemoteControlClient?
+    {
+        guard let identity = try? identities.loadOrCreate() else { return nil }
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        let configuration = RemoteRelayConfiguration(
+            baseURL: account.server.origin, deviceName: UIDevice.current.name, appVersion: version
+        ) { [weak account] request in
+            guard let account else { throw RemoteTransportClosedError() }
+            return try await account.authorize(request)
+        }
+        let relay = RemoteRelayClient(key: identity.publicKey, configuration: configuration)
+        let options = RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: version))
+        return RemoteControlClient(identity: identity, relay: relay, options: options)
+    }
+
+    func setActive(_ isActive: Bool) {
+        let previous = activation
+        let relay = relay
+        activation = Task {
+            await previous?.value
+            await relay.setActive(isActive)
+        }
+    }
+
+    func controlState(forHost fingerprint: String) -> HostControlState {
+        fingerprint == selectedHost ? selectedState : .idle
+    }
+
+    func connect(toHost fingerprint: String?) {
+        if fingerprint == selectedHost {
+            // A desktop that refused this phone is asked again when the user picks it or refreshes.
+            if selectedState == .untrusted, let connection { Task { await connection.start() } }
+            return
+        }
+        stateTask?.cancel()
+        stateTask = nil
+        if let previous = connection { Task { await previous.stop() } }
+        connection = nil
+        selectedHost = fingerprint
+        selectedState = .idle
+        sources = sources.filter { $0.key == fingerprint }
+        guard let fingerprint else { return }
+        let connection = hostConnection(for: fingerprint)
+        self.connection = connection
+        let states = connection.states()
+        stateTask = Task { [weak self] in
+            for await state in states {
+                guard let self, self.selectedHost == fingerprint else { return }
+                self.selectedState = Self.controlState(state)
+            }
+        }
+        Task { await connection.start() }
+    }
+
+    func projectSource(forHost fingerprint: String?) -> any ProjectListSource {
+        guard let fingerprint else { return EmptyProjectListSource() }
+        if let source = sources[fingerprint] { return source }
+        let source = RemoteProjectListSource(connection: hostConnection(for: fingerprint))
+        sources[fingerprint] = source
+        return source
+    }
+
+    /// The connection to a desktop, which the project source of that desktop shares.
+    private func hostConnection(for fingerprint: String) -> RemoteHostConnection {
+        if let connection, connection.hostFingerprint == fingerprint { return connection }
+        if let source = sources[fingerprint] { return source.connection }
+        return RemoteHostConnection(
+            relay: relay, identity: identity, hostFingerprint: fingerprint, options: options,
+            approvalRetry: approvalRetry, backoff: backoff)
+    }
+
+    static func controlState(_ state: RemoteConnectionState) -> HostControlState {
+        switch state {
+        case .idle, .stopped, .waitingForRelay, .hostOffline: .idle
+        case .connecting, .reconnecting: .connecting
+        case .awaitingApproval: .approvalPending
+        // A desktop with control from a phone off is not on the relay, so it shows as offline; on a direct transport
+        // it refuses as untrusted. Either way this phone cannot tell it apart, so `controlOff` is never reported.
+        case .rejected: .untrusted
+        case .connected: .connected
+        }
+    }
+
+    private static func peer(_ peer: RemoteRelayPeer) -> RelayPeer? {
+        guard let role = RemoteDevice.Role(rawValue: peer.role) else { return nil }
+        return RelayPeer(
+            role: role, key: peer.key, fingerprint: peer.fingerprint, name: peer.name, platform: peer.platform,
+            version: peer.version)
+    }
+}

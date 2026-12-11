@@ -108,14 +108,25 @@ final class AccountSession {
         return result
     }
 
+    /// Adds the account's DPoP-bound token to a request the app does not send through ``send(_:)``, such as the
+    /// remote control relay's WebSocket upgrade. Pass the `https` form of the URL: the proof names it, and it is what
+    /// Beutl Web sees for the upgrade.
+    func authorize(_ request: URLRequest) async throws -> URLRequest {
+        try authorized(request, try await validCredentials())
+    }
+
     private func sendAuthorized(_ request: URLRequest, _ credentials: Credentials) async throws -> (Data, HTTPURLResponse) {
+        try await oauth.transport.send(try authorized(request, credentials))
+    }
+
+    private func authorized(_ request: URLRequest, _ credentials: Credentials) throws -> URLRequest {
         guard let key, let url = request.url else { throw NativeOAuthError.invalidGrant }
         var request = request
         request.setValue("DPoP \(credentials.accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue(
             try key.proof(method: request.httpMethod ?? "GET", url: url, accessToken: credentials.accessToken),
             forHTTPHeaderField: "DPoP")
-        return try await oauth.transport.send(request)
+        return request
     }
 
     private func validCredentials() async throws -> Credentials {

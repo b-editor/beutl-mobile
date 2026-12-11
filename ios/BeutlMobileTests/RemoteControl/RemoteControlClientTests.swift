@@ -1,0 +1,286 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import BeutlMobile
+
+/// The adapters between the screens and the remote control client, on an in-process relay and desktop.
+@MainActor
+struct RemoteControlClientTests {
+    let relay = FakeRelay()
+    let identity = RemoteIdentity.generate()
+
+    private func makeClient() -> RemoteControlClient {
+        var configuration = RemoteRelayConfiguration.bearer(
+            baseURL: URL(string: "https://beutl.test")!, deviceName: "Yuto's iPhone", appVersion: "0.1.0",
+            accessToken: { "token" })
+        configuration.backoff = [.milliseconds(10)]
+        let relayClient = RemoteRelayClient(
+            key: identity.publicKey, configuration: configuration, socketFactory: relay.factory,
+            sleep: { try await Task.sleep(for: $0) })
+        return RemoteControlClient(
+            identity: identity, relay: relayClient,
+            options: RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: "0.1.0")),
+            approvalRetry: .milliseconds(20), backoff: [.milliseconds(10)])
+    }
+
+    private func makeHost(capabilities: [String] = ["projects"]) async -> FakeHost {
+        let host = FakeHost()
+        await host.set(capabilities: capabilities)
+        return host
+    }
+
+    private func stop(_ client: RemoteControlClient) async {
+        client.connect(toHost: nil)
+        client.setActive(false)
+        await client.relay.setActive(false)
+    }
+
+    // MARK: Status
+
+    @Test func listsTheOnlineDesktopsAndThisPhonesFingerprint() async throws {
+        let client = makeClient()
+        #expect(client.deviceFingerprint == identity.publicKey.fingerprint)
+        client.setActive(true)
+        let host = await makeHost()
+        _ = try await FakeDesktop.connect(to: relay, host: host, name: "Studio Mac")
+        try await eventually("the desktop online") { await MainActor.run { !client.onlinePeers.isEmpty } }
+        let peer = try #require(client.onlinePeers.first)
+        #expect(peer.role == .host)
+        #expect(peer.name == "Studio Mac")
+        #expect(peer.fingerprint == (await host.publicKey.fingerprint))
+        await stop(client)
+        #expect(client.onlinePeers.isEmpty)
+    }
+
+    @Test func showsApprovalUntilTheDesktopAllowsThePhone() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let host = await makeHost()
+        await host.set(reject: .approvalRequired)
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        client.connect(toHost: fingerprint)
+        try await eventually("approval pending") {
+            await MainActor.run { client.controlState(forHost: fingerprint) == .approvalPending }
+        }
+        await host.set(reject: nil)
+        try await eventually("connected") { await MainActor.run { client.controlState(forHost: fingerprint) == .connected } }
+        #expect(client.controlState(forHost: "another") == .idle)
+        await stop(client)
+    }
+
+    @Test func showsUntrustedAndAsksAgainWhenPickedAgain() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let host = await makeHost()
+        await host.set(reject: .untrusted)
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        client.connect(toHost: fingerprint)
+        try await eventually("untrusted") { await MainActor.run { client.controlState(forHost: fingerprint) == .untrusted } }
+        await host.set(reject: nil)
+        client.connect(toHost: fingerprint)
+        try await eventually("connected") { await MainActor.run { client.controlState(forHost: fingerprint) == .connected } }
+        await stop(client)
+    }
+
+    @Test func switchingDesktopsDropsTheFirstConnection() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let first = await makeHost(), second = await makeHost()
+        let firstDesktop = try await FakeDesktop.connect(to: relay, host: first, name: "Studio Mac")
+        _ = try await FakeDesktop.connect(to: relay, host: second, name: "ThinkPad")
+        let a = await first.publicKey.fingerprint, b = await second.publicKey.fingerprint
+        client.connect(toHost: a)
+        try await eventually("first connected") { await MainActor.run { client.controlState(forHost: a) == .connected } }
+        client.connect(toHost: b)
+        #expect(client.controlState(forHost: a) == .idle)
+        try await eventually("second connected") { await MainActor.run { client.controlState(forHost: b) == .connected } }
+        // The phone closed its relay connection to the first desktop.
+        try await eventually("the first connection closed") { await !firstDesktop.closes.isEmpty }
+        await stop(client)
+    }
+
+    @Test func mapsEveryConnectionState() {
+        #expect(RemoteControlClient.controlState(.hostOffline) == .idle)
+        #expect(RemoteControlClient.controlState(.waitingForRelay) == .idle)
+        #expect(RemoteControlClient.controlState(.reconnecting(retryAfter: .seconds(1), error: "x")) == .connecting)
+        #expect(RemoteControlClient.controlState(.awaitingApproval) == .approvalPending)
+        #expect(RemoteControlClient.controlState(.rejected(.wrongHost)) == .untrusted)
+    }
+
+    // MARK: Projects
+
+    nonisolated private static func project(_ id: String, version: String? = "v1") -> RemoteProject {
+        RemoteProject(
+            id: id, name: id.capitalized, path: "/p/\(id).bep", isMissing: false, threadCount: 0, unreadThreadCount: 0,
+            agentState: .idle, isOpen: false, thumbnailVersion: version)
+    }
+
+    nonisolated private static func list(_ ids: [String]) -> JSONValue {
+        try! JSONValue.encode(RemoteProjectList(projects: ids.map { project($0) }))
+    }
+
+    /// Answers the phone's requests as the desktop does, recording them.
+    private final class Responder: Sendable {
+        let requests = AsyncQueue<JSONValue>()
+        let task: Task<Void, Never>
+
+        init(host: FakeHost, answer: @escaping @Sendable (String, JSONValue?) -> JSONValue) {
+            let requests = requests
+            task = Task {
+                while let request = await host.received.next() {
+                    guard case .string(let method)? = request["method"], request["id"] != nil else { continue }
+                    requests.push(request)
+                    await host.respond(to: request, result: answer(method, request["params"]))
+                }
+            }
+        }
+
+        deinit { task.cancel() }
+    }
+
+    @Test func listsProjectsAndThumbnailsOverTheConnection() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let host = await makeHost()
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let responder = Responder(host: host) { method, _ in
+            switch method {
+            case "projects/list": Self.list(["a", "b"])
+            case "projects/thumbnail": try! JSONValue.encode(RemoteThumbnail(version: "v1", width: 0, height: 0))
+            default: .null
+            }
+        }
+        // The source exists before the pick, as the screen asks for it first.
+        let source = client.projectSource(forHost: fingerprint)
+        client.connect(toHost: fingerprint)
+        #expect(try await source.listProjects().map(\.id) == ["a", "b"])
+
+        let thumbnail = try await source.thumbnail(id: "a", maxSize: 240, version: "v1")
+        #expect(thumbnail == RemoteThumbnail(version: "v1", width: 0, height: 0))
+        _ = try await next(responder.requests)
+        let request = try await next(responder.requests)
+        #expect(request["method"] == "projects/thumbnail")
+        #expect(request["params"] == .object(["id": "a", "maxSize": .integer(240), "version": "v1"]))
+        await stop(client)
+    }
+
+    @Test func waitsForApprovalBeforeListing() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let host = await makeHost()
+        await host.set(reject: .approvalRequired)
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let responder = Responder(host: host) { _, _ in Self.list(["a"]) }
+        let source = client.projectSource(forHost: fingerprint)
+        client.connect(toHost: fingerprint)
+        let listing = Task { try await source.listProjects() }
+        try await eventually("approval pending") {
+            await MainActor.run { client.controlState(forHost: fingerprint) == .approvalPending }
+        }
+        await host.set(reject: nil)
+        #expect(try await listing.value.map(\.id) == ["a"])
+        _ = responder
+        await stop(client)
+    }
+
+    @Test func forwardsProjectsChanged() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let host = await makeHost()
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let responder = Responder(host: host) { _, _ in Self.list(["a"]) }
+        let source = client.projectSource(forHost: fingerprint)
+        client.connect(toHost: fingerprint)
+        let changes = AsyncQueue<RemoteProjectsChanged>()
+        let stream = await source.changes()
+        let reader = Task { for await change in stream { changes.push(change) } }
+        _ = try await source.listProjects()
+
+        let change = RemoteProjectsChanged(changed: [Self.project("b")], removed: [], order: ["b", "a"])
+        await host.notifyClient("projects/changed", params: try JSONValue.encode(change))
+        #expect(try await next(changes) == change)
+        reader.cancel()
+        _ = responder
+        await stop(client)
+    }
+
+    @Test func listsAgainWhenTheDesktopStartsANewSession() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let host = await makeHost()
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let lists = LockedCounter()
+        let responder = Responder(host: host) { method, _ in
+            guard method == "projects/list" else { return .null }
+            return lists.increment() == 1 ? Self.list(["a", "b"]) : Self.list(["c", "a"])
+        }
+        let source = client.projectSource(forHost: fingerprint)
+        client.connect(toHost: fingerprint)
+        let changes = AsyncQueue<RemoteProjectsChanged>()
+        let stream = await source.changes()
+        let reader = Task { for await change in stream { changes.push(change) } }
+        #expect(try await source.listProjects().map(\.id) == ["a", "b"])
+
+        // The desktop restarts: the phone reconnects and gets a new session (`resumed: false`).
+        await host.set(forgetsSessions: true)
+        await host.drop()
+        let change = try await next(changes)
+        #expect(change.changed.map(\.id) == ["c", "a"])
+        #expect(change.removed == ["b"])
+        #expect(change.order == ["c", "a"])
+        reader.cancel()
+        _ = responder
+        await stop(client)
+    }
+
+    @Test func saysWhenTheDesktopCannotListProjects() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let host = await makeHost(capabilities: ["threads"])
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let source = client.projectSource(forHost: fingerprint)
+        client.connect(toHost: fingerprint)
+        await #expect(throws: RemoteProjectsUnsupportedError.self) { try await source.listProjects() }
+        await stop(client)
+    }
+
+    @Test func theModelShowsTheDesktopsProjects() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let host = await makeHost()
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let responder = Responder(host: host) { _, _ in Self.list(["a", "b"]) }
+        client.connect(toHost: fingerprint)
+        let model = ProjectListModel(source: client.projectSource(forHost: fingerprint))
+        let run = Task { await model.run() }
+        try await eventually("loaded") { await MainActor.run { model.loadState == .loaded } }
+        #expect(model.order == ["a", "b"])
+
+        let change = RemoteProjectsChanged(changed: [], removed: ["a"], order: ["b"])
+        await host.notifyClient("projects/changed", params: try JSONValue.encode(change))
+        try await eventually("the change applied") { await MainActor.run { model.order == ["b"] } }
+        run.cancel()
+        _ = responder
+        await stop(client)
+    }
+}
+
+/// Counts calls from any thread.
+final class LockedCounter: Sendable {
+    private let value = Mutex(0)
+
+    func increment() -> Int {
+        value.withLock { value in
+            value += 1
+            return value
+        }
+    }
+}

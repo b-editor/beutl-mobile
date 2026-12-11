@@ -32,7 +32,8 @@ enum FakeData {
         let peers = [
             RelayPeer(role: .host, key: "k1", fingerprint: studio, name: "Studio Mac", platform: "macOS 26.2", version: "1.3.0"),
         ]
-        let status = FakeRemoteControlStatus(onlinePeers: peers, deviceFingerprint: phone)
+        let status = FakeRemoteControlStatus(
+            onlinePeers: peers, deviceFingerprint: phone, projects: FakeProjectListSource.sample())
         switch scenario {
         case "approval": status.states[studio] = .approvalPending
         case "control-off": status.states[studio] = .controlOff

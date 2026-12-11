@@ -56,6 +56,7 @@ actor FakeHost {
 
     func set(reject: RemoteRejectReason?) { self.reject = reject }
     func set(forgetsSessions: Bool) { self.forgetsSessions = forgetsSessions }
+    func set(capabilities: [String]) { self.capabilities = capabilities }
 
     /// Serves one transport, as the desktop does for each hello.
     func serve(_ transport: any RemoteTransport) async {
