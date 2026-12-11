@@ -97,7 +97,9 @@ struct AgentThreadView: View {
         .scrollPosition($position)
         // The anchor alone loses the end as lazily laid out rows settle and history comes in above them.
         .onScrollPhaseChange { _, phase in
-            follow.userScrolling(phase == .tracking || phase == .interacting || phase == .decelerating)
+            // A finger resting on the list (.tracking) is not a scroll: content that settles under it must not end
+            // the following.
+            follow.userScrolling(phase == .interacting || phase == .decelerating)
         }
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             TranscriptFollow.distanceFromEnd(
