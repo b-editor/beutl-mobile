@@ -1,0 +1,454 @@
+import Foundation
+import Testing
+@testable import BeutlMobile
+
+/// A phone's end of a stream that the test drives: it records what the model gives it and emits what the test says.
+@MainActor
+final class TestPeer: PreviewPeer {
+    let number: Int
+    let events: AsyncStream<PreviewPeerEvent>
+    private let continuation: AsyncStream<PreviewPeerEvent>.Continuation
+    var picture: PreviewPicture { .none }
+    private(set) var answers: [String] = []
+    private(set) var candidates: [PreviewCandidate] = []
+    private(set) var isClosed = false
+
+    init(number: Int) {
+        self.number = number
+        (events, continuation) = AsyncStream.makeStream(of: PreviewPeerEvent.self)
+    }
+
+    func makeOffer() async throws -> String { "offer-\(number)" }
+    func setAnswer(_ sdp: String) async throws { answers.append(sdp) }
+    func addCandidate(_ candidate: String, sdpMid: String?) async throws {
+        candidates.append(PreviewCandidate(candidate: candidate, sdpMid: sdpMid))
+    }
+
+    func close() {
+        isClosed = true
+        continuation.finish()
+    }
+
+    func emit(_ event: PreviewPeerEvent) { continuation.yield(event) }
+}
+
+/// The peers a ``StubPreviewSource`` made, in order.
+@MainActor
+final class TestPeers {
+    private(set) var all: [TestPeer] = []
+    var last: TestPeer? { all.last }
+
+    func make() -> TestPeer {
+        let peer = TestPeer(number: all.count + 1)
+        all.append(peer)
+        return peer
+    }
+}
+
+/// A desktop's playback methods that record each call and answer with ``state``; the test sends the notifications.
+actor StubPreviewSource: PreviewSource {
+    enum Call: Equatable, Sendable {
+        case state(scene: String?)
+        case play, pause
+        case seek(Double)
+        case step(Int)
+        case setResolution(RemotePlaybackResolution)
+        case offer(RemotePreviewOfferParams)
+        case candidate(RemotePreviewCandidateParams)
+        case setQuality(RemotePreviewQuality)
+        case close
+    }
+
+    nonisolated let peers: TestPeers
+    private(set) var calls: [Call] = []
+    var state: RemotePlaybackState
+    /// Thrown by the next `playback/state` calls, in order.
+    var stateErrors: [any Error] = []
+    /// Methods whose answers wait for ``release(_:)``.
+    private var held: Set<String> = []
+    private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var continuation: AsyncStream<PreviewEvent>.Continuation?
+
+    @MainActor init(state: RemotePlaybackState = StubPreviewSource.sample()) {
+        self.state = state
+        peers = TestPeers()
+    }
+
+    static func sample(isPlaying: Bool = false, position: Double = 0) -> RemotePlaybackState {
+        RemotePlaybackState(
+            projectId: "p", scene: "Main.scene", isPlaying: isPlaying, position: position, duration: 10,
+            frameRate: "30/1", resolution: .full,
+            resolutions: [
+                RemotePlaybackResolutionChoice(resolution: .full, width: 1920, height: 1080),
+                RemotePlaybackResolutionChoice(resolution: .half, width: 960, height: 540),
+            ],
+            quality: .full, isStreaming: false)
+    }
+
+    func hold(_ method: String) { held.insert(method) }
+
+    func release(_ method: String) {
+        held.remove(method)
+        for waiter in waiting.removeValue(forKey: method) ?? [] { waiter.resume() }
+    }
+
+    func setStateErrors(_ errors: [any Error]) { stateErrors = errors }
+
+    func send(_ event: PreviewEvent) { continuation?.yield(event) }
+
+    var isWatching: Bool { continuation != nil }
+
+    private func record(_ call: Call, method: String) async {
+        calls.append(call)
+        if held.contains(method) {
+            await withCheckedContinuation { waiting[method, default: []].append($0) }
+        }
+    }
+
+    func state(projectId: String, scene: String?) async throws -> RemotePlaybackState {
+        await record(.state(scene: scene), method: RemotePlaybackMethods.state)
+        if !stateErrors.isEmpty { throw stateErrors.removeFirst() }
+        if let scene { state.scene = scene }
+        return state
+    }
+
+    func play(projectId: String) async throws -> RemotePlaybackState {
+        await record(.play, method: RemotePlaybackMethods.play)
+        state.isPlaying = true
+        return state
+    }
+
+    func pause(projectId: String) async throws -> RemotePlaybackState {
+        await record(.pause, method: RemotePlaybackMethods.pause)
+        state.isPlaying = false
+        return state
+    }
+
+    func seek(projectId: String, time: Double) async throws -> RemotePlaybackState {
+        await record(.seek(time), method: RemotePlaybackMethods.seek)
+        state.position = time
+        return state
+    }
+
+    func step(projectId: String, frames: Int) async throws -> RemotePlaybackState {
+        await record(.step(frames), method: RemotePlaybackMethods.step)
+        state.isPlaying = false
+        state.position += Double(frames) / 30
+        return state
+    }
+
+    func setResolution(projectId: String, resolution: RemotePlaybackResolution) async throws -> RemotePlaybackState {
+        await record(.setResolution(resolution), method: RemotePlaybackMethods.setResolution)
+        state.resolution = resolution
+        return state
+    }
+
+    func offer(_ params: RemotePreviewOfferParams) async throws {
+        await record(.offer(params), method: RemotePlaybackMethods.offer)
+    }
+
+    func candidate(_ params: RemotePreviewCandidateParams) async throws {
+        await record(.candidate(params), method: RemotePlaybackMethods.candidate)
+    }
+
+    func setQuality(projectId: String, mode: RemotePreviewQuality) async throws {
+        await record(.setQuality(mode), method: RemotePlaybackMethods.setQuality)
+    }
+
+    func close(projectId: String) async {
+        await record(.close, method: RemotePlaybackMethods.close)
+    }
+
+    func events(projectId: String) async -> AsyncStream<PreviewEvent> {
+        let (stream, continuation) = AsyncStream.makeStream(of: PreviewEvent.self)
+        self.continuation = continuation
+        return stream
+    }
+
+    @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer]) -> any PreviewPeer {
+        peers.make()
+    }
+
+    var offers: [RemotePreviewOfferParams] {
+        calls.compactMap { if case .offer(let offer) = $0 { offer } else { nil } }
+    }
+
+    var sentCandidates: [RemotePreviewCandidateParams] {
+        calls.compactMap { if case .candidate(let candidate) = $0 { candidate } else { nil } }
+    }
+}
+
+/// The preview's signaling and playback state, over a source and a peer the tests drive.
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct PreviewModelTests {
+    let source = StubPreviewSource()
+    /// The model's clock, moved by hand.
+    final class Clock { var now: TimeInterval = 100 }
+    let clock = Clock()
+
+    private func makeModel(retryDelays: [Duration] = [.milliseconds(1)]) -> PreviewModel {
+        var count = 0
+        let clock = clock
+        return PreviewModel(
+            projectId: "p", source: source, retryDelays: retryDelays, clock: { clock.now },
+            makeConnectionId: {
+                count += 1
+                return "c\(count)"
+            })
+    }
+
+    private func waitUntil(_ what: String = "condition", _ condition: @MainActor () async -> Bool) async throws {
+        for _ in 0..<pollBudget {
+            if await condition() { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        throw TimedOut(description: "Timed out waiting for \(what).")
+    }
+
+    private func signal(_ type: RemotePreviewSignalType, _ connection: String?, sdp: String? = nil,
+                        candidate: String? = nil, state: String? = nil, message: String? = nil) -> PreviewEvent
+    {
+        .signal(RemotePreviewSignal(
+            projectId: "p", type: type, connectionId: connection, sdp: sdp, candidate: candidate, sdpMid: "0",
+            state: state, message: message))
+    }
+
+    /// Runs the model until its first offer is out.
+    private func start(_ model: PreviewModel) async throws -> Task<Void, Never> {
+        let task = Task { await model.run() }
+        try await waitUntil("the offer") { await source.offers.count == 1 }
+        try await waitUntil("the events") { await source.isWatching }
+        return task
+    }
+
+    // MARK: Signaling
+
+    @Test func offersAfterTheStateAndSendsCandidatesOnlyOnceTheDesktopTookTheOffer() async throws {
+        await source.hold(RemotePlaybackMethods.offer)
+        let model = makeModel()
+        let task = Task { await model.run() }
+        defer { task.cancel() }
+        try await waitUntil("the offer") { await source.offers.count == 1 }
+
+        // Gathered while the offer is out: a candidate before the offer would belong to nothing on the desktop.
+        source.peers.last?.emit(.candidate("candidate:1 1 udp 1 10.0.0.2 5000 typ host", sdpMid: "0"))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await source.sentCandidates.isEmpty)
+
+        await source.release(RemotePlaybackMethods.offer)
+        try await waitUntil("the candidate") { await source.sentCandidates.count == 1 }
+        let calls = await source.calls
+        #expect(calls.first == .state(scene: nil))
+        let offer = try #require(await source.offers.first)
+        #expect(offer == RemotePreviewOfferParams(
+            projectId: "p", connectionId: "c1", sdp: "offer-1", iceServers: PreviewIceServers.standard))
+        #expect(await source.sentCandidates == [RemotePreviewCandidateParams(
+            projectId: "p", connectionId: "c1", candidate: "candidate:1 1 udp 1 10.0.0.2 5000 typ host", sdpMid: "0")])
+        try await waitUntil("full quality") { await source.calls.contains(.setQuality(.full)) }
+        #expect(model.stream == .connecting)
+
+        source.peers.last?.emit(.state(.connected))
+        try await waitUntil("live") { model.stream == .live }
+    }
+
+    @Test func addsTheDesktopsCandidatesOnlyAfterItsAnswer() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+        let peer = try #require(source.peers.last)
+
+        await source.send(signal(.candidate, "c1", candidate: "candidate:2"))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(peer.candidates.isEmpty)
+
+        await source.send(signal(.answer, "c1", sdp: "answer-1"))
+        try await waitUntil("the answer") { peer.answers == ["answer-1"] }
+        try await waitUntil("the early candidate") { peer.candidates.map(\.candidate) == ["candidate:2"] }
+        await source.send(signal(.candidate, "c1", candidate: "candidate:3"))
+        try await waitUntil("the late candidate") { peer.candidates.count == 2 }
+        #expect(peer.candidates.last == PreviewCandidate(candidate: "candidate:3", sdpMid: "0"))
+    }
+
+    @Test func dropsSignalsForAnOlderAttempt() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+        let peer = try #require(source.peers.last)
+
+        await source.send(signal(.answer, "c0", sdp: "stale"))
+        await source.send(signal(.error, "c0", message: "negotiation-failed"))
+        await source.send(signal(.answer, "c1", sdp: "fresh"))
+        try await waitUntil("the answer") { peer.answers == ["fresh"] }
+        #expect(model.stream == .connecting)
+    }
+
+    @Test func offersAgainWithANewConnectionWhenTheStreamFails() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+        let first = try #require(source.peers.last)
+
+        first.emit(.state(.failed))
+        try await waitUntil("a new offer") { await source.offers.count == 2 }
+        #expect(first.isClosed)
+        #expect(await source.offers.map(\.connectionId) == ["c1", "c2"])
+        #expect(await source.offers.last?.sdp == "offer-2")
+        #expect(model.connectionId == "c2")
+    }
+
+    @Test func showsTheDesktopsErrorAndStopsRetryingAfterTheLastDelay() async throws {
+        let model = makeModel(retryDelays: [])
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        await source.send(signal(.error, "c1", message: "encoding-failed"))
+        try await waitUntil("the failure") { model.stream == .failed(PreviewModel.streamError("encoding-failed")) }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await source.offers.count == 1)
+
+        // Retry starts again by hand.
+        await model.retry()
+        #expect(await source.offers.map(\.connectionId) == ["c1", "c2"])
+    }
+
+    @Test func startsOverWhenTheDesktopStartedANewSession() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+        // The desktop is still opening the project on the new session.
+        await source.setStateErrors([RemoteRPCError(code: AgentActionError.projectNotLoaded, message: "not open")])
+
+        await source.send(.resync)
+        try await waitUntil("a new offer") { await source.offers.count == 2 }
+        let states = await source.calls.filter { if case .state = $0 { true } else { false } }
+        #expect(states.count == 3)
+        #expect(model.loadState == .loaded)
+    }
+
+    @Test func leavingClosesTheStreamAndThePeer() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        let peer = try #require(source.peers.last)
+
+        task.cancel()
+        try await waitUntil("the close") { await source.calls.last == .close }
+        #expect(peer.isClosed)
+        #expect(model.stream == .idle)
+    }
+
+    // MARK: Playback
+
+    @Test func followsTheDesktopAndMovesAPlayingPlayheadOn() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+        #expect(model.position(at: clock.now) == 0)
+
+        clock.now = 200
+        await source.send(.changed(StubPreviewSource.sample(isPlaying: true, position: 2)))
+        try await waitUntil("playing") { model.isPlaying }
+        #expect(abs(model.position(at: 201.5) - 3.5) < 1e-9)
+        // It stops at the last frame, where the desktop pauses.
+        #expect(abs(model.position(at: 260) - 299.0 / 30) < 1e-9)
+
+        // Another project's state is not this one's.
+        var other = StubPreviewSource.sample(isPlaying: false, position: 7)
+        other.projectId = "q"
+        await source.send(.changed(other))
+        await source.send(.changed(StubPreviewSource.sample(isPlaying: false, position: 4)))
+        try await waitUntil("paused") { !model.isPlaying }
+        #expect(model.position(at: 300) == 4)
+    }
+
+    @Test func playsPausesStepsAndChangesTheResolution() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        await model.togglePlay()
+        #expect(model.isPlaying)
+        await model.togglePlay()
+        #expect(!model.isPlaying)
+        await model.step(by: 1)
+        await model.step(by: -1)
+        await model.setResolution(.half)
+        await model.setResolution(.half)
+        #expect(model.currentResolution == RemotePlaybackResolutionChoice(resolution: .half, width: 960, height: 540))
+        let actions = await source.calls.filter {
+            switch $0 {
+            case .play, .pause, .step, .setResolution: true
+            default: false
+            }
+        }
+        #expect(actions == [.play, .pause, .step(1), .step(-1), .setResolution(.half)])
+    }
+
+    @Test func scrubbingSendsOneSeekAtATimeAndKeepsOnlyTheLatest() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+        await source.hold(RemotePlaybackMethods.seek)
+
+        model.scrub(to: 1)
+        try await waitUntil("the first seek") { await source.calls.contains(.seek(1)) }
+        model.scrub(to: 2)
+        model.scrub(to: 3)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(model.position(at: clock.now) == 3)
+
+        let end = Task { await model.endScrub() }
+        await source.release(RemotePlaybackMethods.seek)
+        await end.value
+        let seeks = await source.calls.compactMap { if case .seek(let time) = $0 { time } else { nil } }
+        #expect(seeks == [1, 3])
+        #expect(model.scrubPosition == nil)
+        #expect(model.position(at: clock.now) == 3)
+    }
+
+    @Test func saysWhyAnActionFailed() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+        await source.setStateErrors([RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "No such scene.")])
+
+        await model.selectScene("Other.scene")
+        #expect(model.actionError == "No such scene.")
+        #expect(model.playback?.scene == "Main.scene")
+        await model.selectScene("Other.scene")
+        #expect(model.actionError == nil)
+        #expect(model.playback?.scene == "Other.scene")
+    }
+}
+
+/// Timecodes and frame rates as the desktop writes them.
+struct PreviewTimecodeTests {
+    @Test func readsFrameRates() {
+        #expect(PreviewFrameRate("30000/1001").framesPerSecond == 30000.0 / 1001)
+        #expect(PreviewFrameRate("60/1").timecodeBase == 60)
+        #expect(PreviewFrameRate("24000/1001").timecodeBase == 24)
+        #expect(PreviewFrameRate("nonsense") == PreviewFrameRate("30/1"))
+        #expect(PreviewFrameRate("30/0") == PreviewFrameRate("30/1"))
+        #expect(PreviewFrameRate("30000/1001").label == "29.97 fps")
+        #expect(PreviewFrameRate("25/1").label == "25 fps")
+    }
+
+    @Test func formatsTimecodes() {
+        let thirty = PreviewFrameRate("30/1")
+        #expect(PreviewTimecode.format(0, rate: thirty, showsHours: false) == "00:00:00")
+        #expect(PreviewTimecode.format(83.4, rate: thirty, showsHours: false) == "01:23:12")
+        #expect(PreviewTimecode.format(3725.5, rate: thirty, showsHours: true) == "01:02:05:15")
+        // 29.97: frame 31 is the second frame of second 1.
+        let ntsc = PreviewFrameRate("30000/1001")
+        #expect(PreviewTimecode.format(ntsc.time(ofFrame: 31), rate: ntsc, showsHours: false) == "00:01:01")
+        #expect(PreviewTimecode.format(ntsc.time(ofFrame: 29), rate: ntsc, showsHours: false) == "00:00:29")
+    }
+
+    @Test func findsTheLastFrame() {
+        let thirty = PreviewFrameRate("30/1")
+        #expect(abs(thirty.lastFrameTime(duration: 10) - 299.0 / 30) < 1e-9)
+        #expect(abs(thirty.lastFrameTime(duration: 10.01) - 300.0 / 30) < 1e-9)
+        #expect(thirty.lastFrameTime(duration: 0) == 0)
+        #expect(thirty.frame(at: thirty.time(ofFrame: 7)) == 7)
+    }
+}

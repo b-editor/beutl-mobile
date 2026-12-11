@@ -25,6 +25,7 @@ final class RemoteControlClient: RemoteControlStatus {
     @ObservationIgnored private var connection: RemoteHostConnection?
     @ObservationIgnored private var sources: [String: RemoteProjectListSource] = [:]
     @ObservationIgnored private var agentSources: [String: RemoteAgentSource] = [:]
+    @ObservationIgnored private var previewSources: [String: RemotePreviewSource] = [:]
     @ObservationIgnored private var stateTask: Task<Void, Never>?
     @ObservationIgnored private var peersTask: Task<Void, Never>?
     /// The last change of the relay's activity; the next one waits for it, so they apply in order.
@@ -42,6 +43,7 @@ final class RemoteControlClient: RemoteControlStatus {
         var options = options
         for capability in [
             RemoteProjectMethods.capability, RemoteThreadMethods.capability, RemoteThreadMethods.writeCapability,
+            RemotePlaybackMethods.capability,
         ]
             where !options.capabilities.contains(capability)
         {
@@ -107,6 +109,7 @@ final class RemoteControlClient: RemoteControlStatus {
         selectedState = .idle
         sources = sources.filter { $0.key == fingerprint }
         agentSources = agentSources.filter { $0.key == fingerprint }
+        previewSources = previewSources.filter { $0.key == fingerprint }
         guard let fingerprint else { return }
         let connection = hostConnection(for: fingerprint)
         self.connection = connection
@@ -136,11 +139,20 @@ final class RemoteControlClient: RemoteControlStatus {
         return source
     }
 
-    /// The connection to a desktop, which the project and agent sources of that desktop share.
+    func previewSource(forHost fingerprint: String?) -> any PreviewSource {
+        guard let fingerprint else { return EmptyPreviewSource() }
+        if let source = previewSources[fingerprint] { return source }
+        let source = RemotePreviewSource(connection: hostConnection(for: fingerprint))
+        previewSources[fingerprint] = source
+        return source
+    }
+
+    /// The connection to a desktop, which the project, agent and preview sources of that desktop share.
     private func hostConnection(for fingerprint: String) -> RemoteHostConnection {
         if let connection, connection.hostFingerprint == fingerprint { return connection }
         if let source = sources[fingerprint] { return source.connection }
         if let source = agentSources[fingerprint] { return source.connection }
+        if let source = previewSources[fingerprint] { return source.connection }
         return RemoteHostConnection(
             relay: relay, identity: identity, hostFingerprint: fingerprint, options: options,
             approvalRetry: approvalRetry, backoff: backoff)

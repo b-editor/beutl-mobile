@@ -3,11 +3,21 @@ import Foundation
 /// Made-up desktops and a signed-in account, for screenshots and SwiftUI previews where Beutl Web is
 /// out of reach. Launch with `-BeutlFakeData <scenario>`: `approval`, `control-off`, `offline`,
 /// `connected` or `signed-out`. Add `-BeutlFakeOpen <project>[/<thread>]` to start on a project's agent screen
-/// (and on one of its threads).
+/// (and on one of its threads), and `-BeutlFakeTab preview` or `-BeutlFakeTab fullscreen` to start on its preview,
+/// or on the preview in full screen.
 enum FakeData {
     static var scenario: String? { UserDefaults.standard.string(forKey: "BeutlFakeData") }
 
     /// The project, and optionally the thread, to open at launch.
+    /// The tab to open the project on at launch, and whether the preview starts in full screen.
+    static var openTab: (mode: ProjectMode, fullScreen: Bool) {
+        switch UserDefaults.standard.string(forKey: "BeutlFakeTab") {
+        case "preview": (.preview, false)
+        case "fullscreen": (.preview, true)
+        default: (.agent, false)
+        }
+    }
+
     static var openRoute: (project: String, thread: String?)? {
         guard scenario != nil, let value = UserDefaults.standard.string(forKey: "BeutlFakeOpen"), !value.isEmpty
         else { return nil }
@@ -43,7 +53,7 @@ enum FakeData {
         ]
         let status = FakeRemoteControlStatus(
             onlinePeers: peers, deviceFingerprint: phone, projects: FakeProjectListSource.sample(),
-            agent: FakeAgentSource.sample())
+            agent: FakeAgentSource.sample(), preview: FakePreviewSource.sample())
         switch scenario {
         case "approval": status.states[studio] = .approvalPending
         case "control-off": status.states[studio] = .controlOff

@@ -16,7 +16,8 @@ struct RootView: View {
                 ZStack {
                     ProjectListView(
                         source: hosts.status.projectSource(forHost: host),
-                        agent: hosts.status.agentSource(forHost: host))
+                        agent: hosts.status.agentSource(forHost: host),
+                        preview: hosts.status.previewSource(forHost: host))
                         .id(host)
                 }
                 .task {

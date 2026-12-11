@@ -1,0 +1,293 @@
+import Foundation
+
+/// A ``PreviewSource`` that plays made-up scenes without a desktop, for screenshots and SwiftUI previews. It keeps a
+/// playhead as the desktop does (seeks and steps land on frames, the end pauses on the last frame), answers offers at
+/// once, and its peer draws a generated picture that follows the playhead.
+actor FakePreviewSource: PreviewSource {
+    struct Scene: Sendable {
+        var path: String
+        var title: String
+        var width: Int
+        var height: Int
+        var frameRate: String
+        var duration: Double
+        var hue: Double
+    }
+
+    private struct Playback {
+        var scene: Scene
+        var isPlaying = false
+        /// The playhead at `anchorTime`.
+        var anchor: Double
+        var anchorTime: TimeInterval
+        var resolution: RemotePlaybackResolution = .full
+        var quality: RemotePreviewQuality = .full
+        var isStreaming = false
+    }
+
+    private let scenes: [String: [Scene]]
+    private var playbacks: [String: Playback] = [:]
+    private var watchers: [UUID: (project: String, continuation: AsyncStream<PreviewEvent>.Continuation)] = [:]
+    private var endTasks: [String: Task<Void, Never>] = [:]
+    private let start: [String: Double]
+
+    /// - Parameters:
+    ///   - scenes: each project's scenes, the one the project opens with first.
+    ///   - start: where each project's playhead starts, in seconds.
+    init(scenes: [String: [Scene]], start: [String: Double] = [:]) {
+        self.scenes = scenes
+        self.start = start
+    }
+
+    // MARK: PreviewSource
+
+    func state(projectId: String, scene: String?) async throws -> RemotePlaybackState {
+        var playback = try playback(projectId)
+        if let scene, scene != playback.scene.path {
+            guard let next = scenes[projectId]?.first(where: { $0.path == scene }) else {
+                throw RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "The project has no such scene.")
+            }
+            playback = Playback(scene: next, anchor: 0, anchorTime: now, resolution: playback.resolution,
+                                isStreaming: playback.isStreaming)
+            playbacks[projectId] = playback
+            return changed(projectId)
+        }
+        return state(projectId, playback)
+    }
+
+    func play(projectId: String) async throws -> RemotePlaybackState {
+        var playback = try playback(projectId)
+        if !playback.isPlaying {
+            let position = position(playback)
+            playback.anchor = position >= lastFrame(playback.scene) ? 0 : position
+            playback.anchorTime = now
+            playback.isPlaying = true
+            playbacks[projectId] = playback
+            scheduleEnd(projectId)
+        }
+        return changed(projectId)
+    }
+
+    func pause(projectId: String) async throws -> RemotePlaybackState {
+        _ = try playback(projectId)
+        pauseNow(projectId)
+        return changed(projectId)
+    }
+
+    func seek(projectId: String, time: Double) async throws -> RemotePlaybackState {
+        var playback = try playback(projectId)
+        playback.anchor = frameAtOrBefore(max(0, time), playback.scene)
+        playback.anchorTime = now
+        playbacks[projectId] = playback
+        if playback.isPlaying { scheduleEnd(projectId) }
+        return changed(projectId)
+    }
+
+    func step(projectId: String, frames: Int) async throws -> RemotePlaybackState {
+        _ = try playback(projectId)
+        pauseNow(projectId)
+        guard var playback = playbacks[projectId] else { return changed(projectId) }
+        let rate = PreviewFrameRate(playback.scene.frameRate)
+        let frame = rate.frame(at: playback.anchor) + frames
+        playback.anchor = frameAtOrBefore(rate.time(ofFrame: max(0, frame)), playback.scene)
+        playbacks[projectId] = playback
+        return changed(projectId)
+    }
+
+    func setResolution(projectId: String, resolution: RemotePlaybackResolution) async throws -> RemotePlaybackState {
+        var playback = try playback(projectId)
+        playback.resolution = resolution
+        playbacks[projectId] = playback
+        return changed(projectId)
+    }
+
+    func offer(_ params: RemotePreviewOfferParams) async throws {
+        var playback = try playback(params.projectId)
+        playback.isStreaming = true
+        playbacks[params.projectId] = playback
+        let id = params.projectId, connection = params.connectionId
+        broadcast(id, .signal(RemotePreviewSignal(
+            projectId: id, type: .answer, connectionId: connection, sdp: "v=0\r\n", hdr: false)))
+        broadcast(id, .signal(RemotePreviewSignal(
+            projectId: id, type: .state, connectionId: connection, state: "connected")))
+        _ = changed(id)
+    }
+
+    func candidate(_ params: RemotePreviewCandidateParams) async throws {}
+
+    func setQuality(projectId: String, mode: RemotePreviewQuality) async throws {
+        var playback = try playback(projectId)
+        playback.quality = mode
+        playbacks[projectId] = playback
+    }
+
+    func close(projectId: String) async {
+        guard var playback = playbacks[projectId] else { return }
+        playback.isStreaming = false
+        playbacks[projectId] = playback
+        _ = changed(projectId)
+    }
+
+    func events(projectId: String) async -> AsyncStream<PreviewEvent> {
+        let (stream, continuation) = AsyncStream.makeStream(of: PreviewEvent.self)
+        let key = UUID()
+        watchers[key] = (projectId, continuation)
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeWatcher(key) }
+        }
+        return stream
+    }
+
+    @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer]) -> any PreviewPeer {
+        FakePreviewPeer(picture: picture(for: projectId))
+    }
+
+    /// The picture a fake peer draws for a project.
+    nonisolated func picture(for projectId: String) -> PreviewPicture {
+        let scene = scenes[projectId]?.first
+        return .pattern(hue: scene?.hue ?? 0.6, title: scene?.title ?? "")
+    }
+
+    // MARK: Playhead
+
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    private func playback(_ projectId: String) throws -> Playback {
+        if let playback = playbacks[projectId] { return playback }
+        guard let scene = scenes[projectId]?.first else {
+            throw RemoteRPCError(code: AgentActionError.projectNotLoaded, message: "The project is not loaded.")
+        }
+        let playback = Playback(scene: scene, anchor: frameAtOrBefore(start[projectId] ?? 0, scene), anchorTime: now)
+        playbacks[projectId] = playback
+        return playback
+    }
+
+    private func position(_ playback: Playback) -> Double {
+        guard playback.isPlaying else { return min(playback.anchor, lastFrame(playback.scene)) }
+        return min(playback.anchor + now - playback.anchorTime, lastFrame(playback.scene))
+    }
+
+    private func lastFrame(_ scene: Scene) -> Double {
+        PreviewFrameRate(scene.frameRate).lastFrameTime(duration: scene.duration)
+    }
+
+    private func frameAtOrBefore(_ time: Double, _ scene: Scene) -> Double {
+        let rate = PreviewFrameRate(scene.frameRate)
+        return min(rate.time(ofFrame: rate.frame(at: time)), lastFrame(scene))
+    }
+
+    private func pauseNow(_ projectId: String) {
+        guard var playback = playbacks[projectId], playback.isPlaying else { return }
+        playback.anchor = frameAtOrBefore(position(playback), playback.scene)
+        playback.isPlaying = false
+        playbacks[projectId] = playback
+        endTasks[projectId]?.cancel()
+    }
+
+    /// Pauses on the last frame when playback reaches it, as the desktop does.
+    private func scheduleEnd(_ projectId: String) {
+        endTasks[projectId]?.cancel()
+        guard let playback = playbacks[projectId], playback.isPlaying else { return }
+        let remaining = max(0, lastFrame(playback.scene) - position(playback))
+        endTasks[projectId] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(remaining))
+            guard !Task.isCancelled else { return }
+            await self?.reachEnd(projectId)
+        }
+    }
+
+    private func reachEnd(_ projectId: String) {
+        guard var playback = playbacks[projectId], playback.isPlaying else { return }
+        playback.anchor = lastFrame(playback.scene)
+        playback.isPlaying = false
+        playbacks[projectId] = playback
+        _ = changed(projectId)
+    }
+
+    private func state(_ projectId: String, _ playback: Playback) -> RemotePlaybackState {
+        let scene = playback.scene
+        let choices: [(RemotePlaybackResolution, Double)] = [(.full, 1), (.half, 0.5), (.quarter, 0.25)]
+        return RemotePlaybackState(
+            projectId: projectId, scene: scene.path, isPlaying: playback.isPlaying, position: position(playback),
+            duration: scene.duration, frameRate: scene.frameRate, resolution: playback.resolution,
+            resolutions: choices.map {
+                RemotePlaybackResolutionChoice(
+                    resolution: $0.0, width: max(1, Int((Double(scene.width) * $0.1).rounded())),
+                    height: max(1, Int((Double(scene.height) * $0.1).rounded())))
+            },
+            quality: playback.quality, isStreaming: playback.isStreaming)
+    }
+
+    /// Sends `playback/changed` and returns the state.
+    private func changed(_ projectId: String) -> RemotePlaybackState {
+        guard let playback = playbacks[projectId] else {
+            preconditionFailure("No playback for \(projectId)")
+        }
+        let state = state(projectId, playback)
+        broadcast(projectId, .changed(state))
+        return state
+    }
+
+    private func broadcast(_ projectId: String, _ event: PreviewEvent) {
+        for watcher in watchers.values where watcher.project == projectId {
+            watcher.continuation.yield(event)
+        }
+    }
+
+    private func removeWatcher(_ key: UUID) {
+        watchers[key] = nil
+    }
+}
+
+extension FakePreviewSource {
+    /// A scene for each sample project (``FakeProjectListSource/sample()``), part-way through.
+    static func sample() -> FakePreviewSource {
+        func scene(_ title: String, _ width: Int, _ height: Int, _ rate: String, _ duration: Double, hue: Double)
+            -> [Scene]
+        {
+            [
+                Scene(path: "Main.scene", title: title, width: width, height: height, frameRate: rate,
+                      duration: duration, hue: hue),
+                Scene(path: "Scenes/Intro.scene", title: title, width: width, height: height, frameRate: rate,
+                      duration: 12, hue: (hue + 0.3).truncatingRemainder(dividingBy: 1)),
+            ]
+        }
+        return FakePreviewSource(
+            scenes: [
+                "launch-teaser": scene("Launch Teaser", 1920, 1080, "30/1", 45, hue: 0.62),
+                "travel-vlog": scene("Kyoto Travel Vlog", 3840, 2160, "30000/1001", 612.5, hue: 0.05),
+                "podcast-ep12": scene("Podcast Episode 12", 1080, 1920, "60/1", 58, hue: 0.78),
+                "product-demo": scene("Product Demo v2", 1920, 1080, "30/1", 92, hue: 0.52),
+                "title-tests": scene("Title Animation Tests", 1280, 720, "24000/1001", 3725, hue: 0.12),
+            ],
+            start: ["launch-teaser": 12.4, "travel-vlog": 184.2, "product-demo": 31])
+    }
+}
+
+/// The fake source's peer: it "connects" once it has the answer and draws a generated picture.
+@MainActor
+final class FakePreviewPeer: PreviewPeer {
+    let events: AsyncStream<PreviewPeerEvent>
+    private let continuation: AsyncStream<PreviewPeerEvent>.Continuation
+    let picture: PreviewPicture
+
+    init(picture: PreviewPicture) {
+        self.picture = picture
+        (events, continuation) = AsyncStream.makeStream(of: PreviewPeerEvent.self)
+    }
+
+    func makeOffer() async throws -> String {
+        continuation.yield(.state(.connecting))
+        return "v=0\r\n"
+    }
+
+    func setAnswer(_ sdp: String) async throws {
+        continuation.yield(.state(.connected))
+    }
+
+    func addCandidate(_ candidate: String, sdpMid: String?) async throws {}
+
+    func close() {
+        continuation.finish()
+    }
+}
