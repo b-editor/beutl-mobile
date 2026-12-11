@@ -6,8 +6,17 @@ enum ProjectMode: String, Hashable, CaseIterable {
     case preview
 }
 
-/// A project's screen: the agent (one of its threads over the project's picture) or the preview, switched with the
-/// segmented control in the navigation bar. The project stays open on the desktop across both.
+/// A project's screen: the agent (one of its threads over the project's picture) or the preview, switched by swiping
+/// or with the segmented control in the navigation bar. The project stays open on the desktop across both.
+///
+/// The switch is the concept mock's transition (``ProjectSwitchTransition``): one progress value moves the project's
+/// picture from behind the agent to the player's frame while the agent slides out and the preview slides in. A swipe
+/// follows the finger and settles by velocity or by the nearer end; the control plays the same settle.
+///
+/// The preview stays laid out beside the agent with a model that has fetched the playback but does not run, so the
+/// swipe can show it and the picture can land on its player. Its stream starts once a swipe or the control commits to
+/// it, and closes once the screen has settled back on the agent; a new model, with a new stream, waits for the next
+/// visit.
 ///
 /// On the agent, the navigation bar shows the thread's title; tapping it opens a menu of the project's threads and
 /// "New Thread", which switches the thread in place. On the preview, it shows the scene, and its menu the project's
@@ -15,113 +24,192 @@ enum ProjectMode: String, Hashable, CaseIterable {
 struct AgentProjectView: View {
     let project: RemoteProject
     @State private var model: AgentProjectModel
+    /// The screen committed to: it runs the preview and names the bar.
     @State private var mode: ProjectMode
-    /// The preview's model while the preview is shown; a new one, with a new stream, each time it is.
-    @State private var preview: PreviewModel?
+    /// 0 on the agent, 1 on the preview, in between while switching.
+    @State private var progress: Double
+    /// The progress when the current swipe began; nil when no swipe is under way.
+    @State private var swipeBase: Double?
+    /// The preview's model; it runs while the preview is the committed screen.
+    @State private var preview: PreviewModel
+    @State private var size: CGSize = .zero
+    /// The player's frame in global coordinates where it rests, unmoved by the preview's slide.
+    @State private var playerFrame: CGRect?
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Not state: the list hands over a new source when the project's thumbnail version changes.
     private let backdrop: any AgentBackdropSource
     private let previewSource: any PreviewSource
     private let startsFullScreen: Bool
+    /// Fake data only: holds the transition at this progress, for screenshots.
+    private let frozenProgress: Double?
 
     init(
         project: RemoteProject, source: any AgentSource, backdrop: any AgentBackdropSource, threadId: String? = nil,
         previewSource: any PreviewSource = EmptyPreviewSource(), mode: ProjectMode = .agent,
-        startsFullScreen: Bool = false
+        startsFullScreen: Bool = false, frozenProgress: Double? = nil
     ) {
         self.project = project
         _model = State(initialValue: AgentProjectModel(projectId: project.id, source: source, threadId: threadId))
+        let mode = frozenProgress.map { ProjectSwitchTransition.settledMode(progress: $0, velocity: 0) } ?? mode
         _mode = State(initialValue: mode)
+        _progress = State(initialValue: frozenProgress ?? ProjectSwitchTransition.progress(of: mode))
+        _preview = State(initialValue: PreviewModel(projectId: project.id, source: previewSource))
         self.backdrop = backdrop
         self.previewSource = previewSource
-        self.startsFullScreen = startsFullScreen
+        self.startsFullScreen = startsFullScreen && mode == .preview
+        self.frozenProgress = frozenProgress
     }
 
+    /// The screen the control shows as chosen: the one the transition is nearer.
+    private var shownMode: ProjectMode { progress >= 0.5 ? .preview : .agent }
+
     var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background { AgentBackdropView(source: backdrop, isCleared: mode == .preview) }
-            .navigationTitle(title)
-            .navigationSubtitle(mode == .preview || model.selection != nil ? project.name : "")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarTitleMenu {
-                if model.loadState == .loaded {
-                    switch mode {
-                    case .agent: threadMenu
-                    case .preview: sceneMenu
+        let values = ProjectSwitchTransition.values(
+            progress: progress, size: size, player: .zero, reduceMotion: reduceMotion)
+        ZStack {
+            switch model.loadState {
+            case .loading:
+                ProgressView()
+                    .controlSize(.large)
+            case .failed(let message):
+                ContentUnavailableView {
+                    Label("Can't Open the Project", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("Try Again") {
+                        Task { await model.open() }
                     }
+                    .buttonStyle(.glassProminent)
+                }
+            case .loaded:
+                agentContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .offset(x: values.agentOffset)
+                    .opacity(values.agentOpacity)
+                    .allowsHitTesting(mode == .agent && swipeBase == nil)
+                    .accessibilityHidden(mode != .agent)
+                PreviewView(
+                    model: preview, isActive: mode == .preview, liveOpacity: values.liveOpacity,
+                    startsFullScreen: startsFullScreen,
+                    onPlayerFrame: { frame in
+                        // The frame moves with the slide; where it rests is the same at any progress.
+                        let rest = frame.offsetBy(dx: -values.previewOffset, dy: 0)
+                        if playerFrame.map({ !Self.isClose($0, rest) }) ?? true { playerFrame = rest }
+                    })
+                    .id(ObjectIdentifier(preview))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .offset(x: values.previewOffset)
+                    .opacity(values.previewOpacity)
+                    .allowsHitTesting(mode == .preview && swipeBase == nil)
+                    .accessibilityHidden(mode != .preview)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        // Sideways only: the screens slide out of the pane, but scroll under the bars.
+        .clipShape(HorizontalClip())
+        // The whole screen takes the swipe, empty space included, as the mock's does.
+        .contentShape(Rectangle())
+        .background {
+            AgentBackdropView(source: backdrop, progress: progress, player: playerFrame, reduceMotion: reduceMotion)
+        }
+        .gesture(ProjectSwipeGesture(
+            from: mode, isEnabled: model.loadState == .loaded && frozenProgress == nil,
+            onBegan: { swipeBase = progress },
+            onChanged: { translation in
+                guard let swipeBase else { return }
+                progress = ProjectSwitchTransition.progress(
+                    from: swipeBase, translation: translation, width: size.width)
+            },
+            onEnded: { _, velocity in
+                guard swipeBase != nil else { return }
+                swipeBase = nil
+                settle(on: ProjectSwitchTransition.settledMode(progress: progress, velocity: velocity))
+            }))
+        .navigationTitle(title)
+        .navigationSubtitle(mode == .preview || model.selection != nil ? project.name : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarTitleMenu {
+            if model.loadState == .loaded {
+                switch mode {
+                case .agent: threadMenu
+                case .preview: sceneMenu
                 }
             }
-            .toolbar {
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Picker("View", selection: Binding(get: { shownMode }, set: { settle(on: $0) })) {
+                    Text("Agent").tag(ProjectMode.agent)
+                    Text("Preview").tag(ProjectMode.preview)
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+            }
+            // The segmented control is its own capsule; a glass one around it would double its edge.
+            .sharedBackgroundVisibility(.hidden)
+            // On a phone the bar has no room beside the switch: New Thread stays in the title menu.
+            if mode == .agent, sizeClass == .regular {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
-                    Picker("View", selection: $mode) {
-                        Text("Agent").tag(ProjectMode.agent)
-                        Text("Preview").tag(ProjectMode.preview)
-                    }
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-                }
-                // The segmented control is its own capsule; a glass one around it would double its edge.
-                .sharedBackgroundVisibility(.hidden)
-                // On a phone the bar has no room beside the switch: New Thread stays in the title menu.
-                if mode == .agent, sizeClass == .regular {
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("New Thread", systemImage: "square.and.pencil") { model.beginNewThread() }
-                            .disabled(model.loadState != .loaded || model.selection == .newThread)
-                    }
+                    Button("New Thread", systemImage: "square.and.pencil") { model.beginNewThread() }
+                        .disabled(model.loadState != .loaded || model.selection == .newThread)
                 }
             }
-            .onChange(of: mode, initial: true) { _, mode in
-                preview = mode == .preview ? PreviewModel(projectId: project.id, source: previewSource) : nil
-            }
-            .task { await model.run() }
+        }
+        .task { await model.run() }
+        // The scene's size and playhead, so the picture lands on a player of the right shape and the controls slide
+        // in filled; one request, no stream.
+        .task(id: ObjectIdentifier(preview)) {
+            if mode == .agent { await preview.load() }
+        }
+    }
+
+    /// Whether two frames differ by less than a point, as rounding in the slide's offset does.
+    private static func isClose(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 0.5 && abs(a.minY - b.minY) < 0.5 && abs(a.width - b.width) < 0.5
+            && abs(a.height - b.height) < 0.5
+    }
+
+    /// Plays the settle to `target`. Going to the preview commits at once, so its stream starts during the settle;
+    /// going back to the agent commits when the settle ends, so a swipe caught and taken back keeps the stream.
+    private func settle(on target: ProjectMode) {
+        let end = ProjectSwitchTransition.progress(of: target)
+        if target == .preview { mode = .preview }
+        withAnimation(ProjectSwitchTransition.animation) {
+            progress = end
+        } completion: {
+            guard target == .agent, progress == 0, swipeBase == nil, mode == .preview else { return }
+            mode = .agent
+            // The old model's task ends with the screen and closes its stream; the next visit gets a new one.
+            preview = PreviewModel(projectId: project.id, source: previewSource)
+        }
     }
 
     @ViewBuilder
-    private var content: some View {
-        switch model.loadState {
-        case .loading:
-            ProgressView()
-                .controlSize(.large)
-        case .failed(let message):
-            ContentUnavailableView {
-                Label("Can't Open the Project", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(message)
-            } actions: {
-                Button("Try Again") {
-                    Task { await model.open() }
+    private var agentContent: some View {
+        switch model.selection {
+        case .thread(let id):
+            AgentThreadView(model: model.threadModel(for: id), threadModelName: model.thread(id)?.model)
+                .id(id)
+        case .newThread:
+            if let draft = model.newThread {
+                AgentNewThreadView(model: draft, project: model) { [weak draft] id in
+                    // Only while this draft is still the one shown: a later draft keeps its unsent text.
+                    if let draft, model.newThread === draft { model.select(threadId: id) }
                 }
-                .buttonStyle(.glassProminent)
+                    .id(ObjectIdentifier(draft))
             }
-        case .loaded where mode == .preview:
-            if let preview {
-                PreviewView(model: preview, startsFullScreen: startsFullScreen)
-                    .id(ObjectIdentifier(preview))
-            }
-        case .loaded:
-            switch model.selection {
-            case .thread(let id):
-                AgentThreadView(model: model.threadModel(for: id), threadModelName: model.thread(id)?.model)
-                    .id(id)
-            case .newThread:
-                if let draft = model.newThread {
-                    AgentNewThreadView(model: draft, project: model) { [weak draft] id in
-                        // Only while this draft is still the one shown: a later draft keeps its unsent text.
-                        if let draft, model.newThread === draft { model.select(threadId: id) }
-                    }
-                        .id(ObjectIdentifier(draft))
-                }
-            case nil:
-                Color.clear
-            }
+        case nil:
+            Color.clear
         }
     }
 
     private var title: String {
         if mode == .preview {
-            if let scene = preview?.playback?.scene {
+            if let scene = preview.playback?.scene {
                 return model.opened?.scenes.first { $0.path == scene }?.name ?? PreviewInfoLine.sceneName(scene)
             }
             return project.name
@@ -140,8 +228,8 @@ struct AgentProjectView: View {
             Section("Scenes") {
                 ForEach(scenes, id: \.path) { scene in
                     Toggle(isOn: Binding(
-                        get: { preview?.playback?.scene == scene.path },
-                        set: { _ in Task { await preview?.selectScene(scene.path) } }
+                        get: { preview.playback?.scene == scene.path },
+                        set: { _ in Task { await preview.selectScene(scene.path) } }
                     )) {
                         Text(scene.name)
                         Text(verbatim: "\(scene.width) × \(scene.height)")
@@ -192,5 +280,12 @@ extension AgentThreadRow {
             }
             return Text(providerLine)
         }
+    }
+}
+
+/// Clips sideways only, so content still reaches under the bars.
+private struct HorizontalClip: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: 0, dy: -10_000))
     }
 }

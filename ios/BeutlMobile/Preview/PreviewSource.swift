@@ -145,6 +145,12 @@ enum PreviewPicture {
     case video(PreviewVideoTrack)
     /// A generated picture that follows the playhead, for fake data.
     case pattern(hue: Double, title: String)
+
+    /// Whether there is anything to draw.
+    var isSome: Bool {
+        if case .none = self { return false }
+        return true
+    }
 }
 
 /// The source while no desktop is chosen: nothing to play.

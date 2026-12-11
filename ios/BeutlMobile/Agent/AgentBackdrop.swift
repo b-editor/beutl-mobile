@@ -1,7 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The picture of the project behind the agent screen, blurred and dimmed: decoration only.
+/// The picture of the project: blurred and dimmed behind the agent screen, and the stand-in for the stream on the
+/// preview until the video arrives. Decoration only.
 ///
 /// ``ThumbnailBackdropSource`` gives the project's thumbnail. When the live preview stream lands, a source with its
 /// current frame takes its place; the screen only knows this protocol.
@@ -35,36 +36,54 @@ final class ThumbnailBackdropSource: AgentBackdropSource {
     }
 }
 
-/// Draws an ``AgentBackdropSource`` across the screen, under the bars.
+/// Draws an ``AgentBackdropSource`` as the shared picture of the agent ⇄ preview transition, across the screen and
+/// under the bars: blurred behind the agent and dimmed by the scrim, sharp at the player's frame on the preview. See
+/// ``ProjectSwitchTransition``.
 struct AgentBackdropView: View {
     let source: any AgentBackdropSource
-    /// On the preview the picture is the stream itself, so the blurred copy and its dimming give way to black, as in
-    /// the concept mock.
-    var isCleared = false
+    /// 0 on the agent, 1 on the preview.
+    var progress: Double = 0
+    /// The player's frame in global coordinates, or nil while it is not known: the picture then covers the screen.
+    var player: CGRect?
+    var reduceMotion = false
 
     var body: some View {
         GeometryReader { geometry in
-            ZStack {
-                (isCleared ? Color.black : BeutlTheme.background)
-                if !isCleared, let image = source.image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .clipped()
-                        .blur(radius: 44, opaque: true)
-                        .saturation(1.15)
-                        .opacity(0.9)
-                        .transition(.opacity)
+            let size = geometry.size
+            let origin = geometry.frame(in: .global).origin
+            let player = player?.offsetBy(dx: -origin.x, dy: -origin.y) ?? CGRect(origin: .zero, size: size)
+            let values = ProjectSwitchTransition.values(
+                progress: progress, size: size, player: player, reduceMotion: reduceMotion)
+            ZStack(alignment: .topLeading) {
+                // Black on the preview, as in the concept mock: the picture is the stream there.
+                Color.black
+                BeutlTheme.background.opacity(values.scrimOpacity)
+                if let image = source.image {
+                    ForEach(values.frames.indices, id: \.self) { index in
+                        let frame = values.frames[index]
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: player.width, height: player.height)
+                            .clipShape(RoundedRectangle(cornerRadius: frame.cornerRadius, style: .continuous))
+                            // Not opaque: the edges soften as the mock's CSS blur does, with no hard edge mid-swipe.
+                            .blur(radius: frame.blur)
+                            .saturation(frame.saturation)
+                            .scaleEffect(frame.scale)
+                            .offset(x: player.minX + frame.offset.width, y: player.minY + frame.offset.height)
+                            .opacity(frame.opacity)
+                    }
+                    .transition(.opacity)
                 }
                 // Dim it so text reads on any picture, darkest where the conversation is.
                 LinearGradient(
                     colors: [.black.opacity(0.42), .black.opacity(0.58), .black.opacity(0.72)],
                     startPoint: .top, endPoint: .bottom)
-                    .opacity(isCleared ? 0 : 1)
+                    .opacity(values.scrimOpacity)
             }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .clipped()
             .animation(.easeOut(duration: 0.4), value: source.image)
-            .animation(.easeInOut(duration: 0.3), value: isCleared)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)

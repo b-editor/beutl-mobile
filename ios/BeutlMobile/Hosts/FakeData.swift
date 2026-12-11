@@ -18,6 +18,12 @@ enum FakeData {
         }
     }
 
+    /// The progress to hold the agent ⇄ preview transition at, for screenshots of it (`BeutlFakeProgress`).
+    static var frozenProgress: Double? {
+        guard scenario != nil, UserDefaults.standard.object(forKey: "BeutlFakeProgress") != nil else { return nil }
+        return min(1, max(0, UserDefaults.standard.double(forKey: "BeutlFakeProgress")))
+    }
+
     static var openRoute: (project: String, thread: String?)? {
         guard scenario != nil, let value = UserDefaults.standard.string(forKey: "BeutlFakeOpen"), !value.isEmpty
         else { return nil }

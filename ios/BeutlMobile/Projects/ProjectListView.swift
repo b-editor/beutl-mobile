@@ -24,7 +24,8 @@ struct ProjectListView: View {
         if let route = FakeData.openRoute {
             let tab = FakeData.openTab
             _path = State(initialValue: [ProjectRoute(
-                id: route.project, threadId: route.thread, mode: tab.mode, startsFullScreen: tab.fullScreen)])
+                id: route.project, threadId: route.thread, mode: tab.mode, startsFullScreen: tab.fullScreen,
+                frozenProgress: FakeData.frozenProgress)])
         }
     }
 
@@ -78,7 +79,7 @@ struct ProjectListView: View {
                     thumbnails: model.thumbnails, projectId: project.id,
                     version: project.thumbnailVersion),
                 threadId: route.threadId, previewSource: preview, mode: route.mode,
-                startsFullScreen: route.startsFullScreen)
+                startsFullScreen: route.startsFullScreen, frozenProgress: route.frozenProgress)
         } else if model.loadState == .loading {
             ProgressView()
         } else {
@@ -185,6 +186,8 @@ struct ProjectRoute: Hashable {
     /// The tab to open on, and whether the preview starts in full screen (fake data at launch).
     var mode: ProjectMode = .agent
     var startsFullScreen = false
+    /// Holds the agent ⇄ preview transition at this progress (fake data at launch, for screenshots).
+    var frozenProgress: Double?
 }
 
 private struct SectionHeader: View {
