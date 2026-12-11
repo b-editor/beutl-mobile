@@ -1,0 +1,150 @@
+import Foundation
+
+/// The `projects` methods (b-editor/beutl `docs/remote-control/README.md`, "Projects").
+enum RemoteProjectMethods {
+    static let capability = "projects"
+    static let list = "projects/list"
+    static let thumbnail = "projects/thumbnail"
+    static let changed = "projects/changed"
+}
+
+/// The desktop's Beutl does not list projects to phones; it is older than this app.
+struct RemoteProjectsUnsupportedError: LocalizedError, Equatable, Sendable {
+    var errorDescription: String? {
+        String(localized: "Update Beutl on the desktop to see its projects here.")
+    }
+}
+
+/// A ``ProjectListSource`` on one desktop's ``RemoteHostConnection``.
+///
+/// Requests wait until the connection is on a session, so the list loads once the desktop comes online or approves
+/// this phone. When the desktop starts a new session in place of the earlier one (`resumed: false`), the host has
+/// forgotten that this phone listed its projects and sends no more `projects/changed`, so the source lists them
+/// again and hands the difference to ``changes()`` as one change.
+actor RemoteProjectListSource: ProjectListSource {
+    nonisolated let connection: RemoteHostConnection
+    /// The IDs the screen holds: from the last list and the changes after it.
+    private var known: Set<String> = []
+    private let retryDelay: Duration
+
+    init(connection: RemoteHostConnection, retryDelay: Duration = .milliseconds(200)) {
+        self.connection = connection
+        self.retryDelay = retryDelay
+    }
+
+    func listProjects() async throws -> [RemoteProject] {
+        let result = try await call(RemoteProjectMethods.list, params: nil)
+        let list = try decode(RemoteProjectList.self, from: result, method: RemoteProjectMethods.list)
+        known = Set(list.projects.map(\.id))
+        return list.projects
+    }
+
+    func thumbnail(id: String, maxSize: Int, version: String?) async throws -> RemoteThumbnail {
+        let params = try JSONValue.encode(RemoteThumbnailParams(id: id, maxSize: maxSize, version: version))
+        let result = try await call(RemoteProjectMethods.thumbnail, params: params)
+        return try decode(RemoteThumbnail.self, from: result, method: RemoteProjectMethods.thumbnail)
+    }
+
+    func changes() async -> AsyncStream<RemoteProjectsChanged> {
+        // Both subscriptions start now, so nothing after this call is missed.
+        let events = AsyncQueue<Event>()
+        let notifications = connection.notifications()
+        let states = connection.states()
+        let forwarders = [
+            Task {
+                for await notification in notifications where notification.method == RemoteProjectMethods.changed {
+                    events.push(.notification(notification))
+                }
+            },
+            Task {
+                for await state in states {
+                    if case .connected(let info) = state, info.needsResync { events.push(.resync) }
+                }
+            },
+        ]
+        let (stream, continuation) = AsyncStream.makeStream(of: RemoteProjectsChanged.self)
+        // One event at a time: a change that arrives while the list is fetched again is newer than that list.
+        let consumer = Task {
+            while let event = await events.next() {
+                switch event {
+                case .notification(let notification):
+                    guard let change = try? notification.decodeParams(as: RemoteProjectsChanged.self) else { continue }
+                    track(change)
+                    continuation.yield(change)
+                case .resync:
+                    if let change = try? await resync() { continuation.yield(change) }
+                }
+            }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in
+            for task in forwarders { task.cancel() }
+            consumer.cancel()
+            events.finish()
+        }
+        return stream
+    }
+
+    private enum Event: Sendable {
+        case notification(RemoteNotification)
+        case resync
+    }
+
+    private func track(_ change: RemoteProjectsChanged) {
+        known.subtract(change.removed)
+        known.formUnion(change.changed.map(\.id))
+    }
+
+    /// Lists the projects again and describes the new list as a change from what the screen holds.
+    private func resync() async throws -> RemoteProjectsChanged {
+        let previous = known
+        let projects = try await listProjects()
+        let ids = projects.map(\.id)
+        return RemoteProjectsChanged(changed: projects, removed: previous.subtracting(ids).sorted(), order: ids)
+    }
+
+    /// Sends a request once the connection is on a session. A session that ends before it answers is tried again on
+    /// the next one.
+    private func call(_ method: String, params: JSONValue?) async throws -> JSONValue {
+        while true {
+            try await waitUntilConnected()
+            if let session = await connection.session, await !session.isClosed {
+                guard await session.supports(RemoteProjectMethods.capability) else { throw RemoteProjectsUnsupportedError() }
+                do {
+                    return try await session.request(method, params: params)
+                } catch is RemoteSessionClosedError {}
+            }
+            // The state still says connected while the connection moves to a new session.
+            try await Task.sleep(for: retryDelay)
+        }
+    }
+
+    private func waitUntilConnected() async throws {
+        for await state in connection.states() {
+            if case .connected = state { return }
+        }
+        try Task.checkCancellation()
+        throw RemoteNotConnectedError()
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from value: JSONValue, method: String) throws -> T {
+        do {
+            return try JSONValue.decode(type, from: value)
+        } catch {
+            throw RemoteRPCError(code: RemoteErrorCodes.internalError, message: "\(method) returned an unexpected result.")
+        }
+    }
+}
+
+/// The source while no desktop is chosen: no projects.
+struct EmptyProjectListSource: ProjectListSource {
+    func listProjects() async throws -> [RemoteProject] { [] }
+
+    func thumbnail(id: String, maxSize: Int, version: String?) async throws -> RemoteThumbnail {
+        throw RemoteNotConnectedError()
+    }
+
+    func changes() async -> AsyncStream<RemoteProjectsChanged> {
+        AsyncStream { $0.finish() }
+    }
+}

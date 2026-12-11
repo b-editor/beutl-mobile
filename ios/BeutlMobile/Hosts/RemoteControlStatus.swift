@@ -27,8 +27,8 @@ enum HostControlState: Hashable, Sendable {
 
 /// What the account and host screens need from the remote control client (b-editor/beutl-mobile#3).
 ///
-/// The client implements it with its relay connection; ``FakeRemoteControlStatus`` stands in until
-/// then and in tests and screenshots. Implementations are `@Observable` so views follow changes.
+/// ``RemoteControlClient`` implements it with its relay connection; ``FakeRemoteControlStatus`` stands in for
+/// screenshots and previews. Implementations are `@Observable` so views follow changes.
 @MainActor
 protocol RemoteControlStatus: AnyObject {
     /// The other devices online on the relay, from its latest `peers` message.
@@ -39,6 +39,10 @@ protocol RemoteControlStatus: AnyObject {
     func controlState(forHost fingerprint: String) -> HostControlState
     /// The desktop the user picked, or `nil` for none. The client connects to it and drops any other.
     func connect(toHost fingerprint: String?)
+    /// Runs the relay connection while true: while the app is in the foreground and signed in.
+    func setActive(_ isActive: Bool)
+    /// The project list of a desktop, over its connection. Ask for the desktop picked with ``connect(toHost:)``.
+    func projectSource(forHost fingerprint: String?) -> any ProjectListSource
 }
 
 /// A ``RemoteControlStatus`` driven by hand.
@@ -49,11 +53,17 @@ final class FakeRemoteControlStatus: RemoteControlStatus {
     var deviceFingerprint: String?
     var states: [String: HostControlState]
     private(set) var connectedHost: String?
+    private(set) var isActive = false
+    @ObservationIgnored let projects: any ProjectListSource
 
-    init(onlinePeers: [RelayPeer] = [], deviceFingerprint: String? = nil, states: [String: HostControlState] = [:]) {
+    init(
+        onlinePeers: [RelayPeer] = [], deviceFingerprint: String? = nil, states: [String: HostControlState] = [:],
+        projects: any ProjectListSource = EmptyProjectListSource()
+    ) {
         self.onlinePeers = onlinePeers
         self.deviceFingerprint = deviceFingerprint
         self.states = states
+        self.projects = projects
     }
 
     func controlState(forHost fingerprint: String) -> HostControlState {
@@ -64,5 +74,14 @@ final class FakeRemoteControlStatus: RemoteControlStatus {
 
     func connect(toHost fingerprint: String?) {
         connectedHost = fingerprint
+    }
+
+    func setActive(_ isActive: Bool) {
+        self.isActive = isActive
+    }
+
+    /// The same made-up projects for every desktop.
+    func projectSource(forHost fingerprint: String?) -> any ProjectListSource {
+        projects
     }
 }

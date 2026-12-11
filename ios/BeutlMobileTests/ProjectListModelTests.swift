@@ -208,6 +208,15 @@ struct ProjectListModelTests {
         #expect(model.projects.count == 1)
     }
 
+    @Test func aChangeAfterAFailedLoadShowsTheList() async {
+        let source = FakeProjectListSource(projects: [])
+        await source.setListError(URLError(.notConnectedToInternet))
+        let model = ProjectListModel(source: source)
+        await model.refresh()
+        model.apply(RemoteProjectsChanged(changed: [], removed: [], order: []))
+        #expect(model.loadState == .loaded)
+    }
+
     // MARK: Thumbnails
 
     @Test func cachesThumbnailsByVersionAndSize() async {

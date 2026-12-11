@@ -89,6 +89,9 @@ final class ProjectListModel {
         newOrder += order.filter { projects[$0] != nil && seen.insert($0).inserted }
         newOrder += change.changed.map(\.id).filter { seen.insert($0).inserted }
         order = newOrder
+        // The host sends changes only after a list succeeded, such as the source's own list after the desktop
+        // started a new session, so the list is current even if the first load failed.
+        loadState = .loaded
     }
 
     /// The rows to show: active projects on top, then the recent ones, filtered by the search.

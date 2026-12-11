@@ -13,8 +13,9 @@ struct BeutlMobileApp: App {
         } else {
             let account = AccountSession()
             _account = State(initialValue: account)
-            // Until the remote control client (#3) provides the relay's state, no desktop is online.
-            _hosts = State(initialValue: HostDirectory(account: account, status: FakeRemoteControlStatus()))
+            // Without a device key (the Keychain refused it) no desktop can be reached, so none is online.
+            let status: any RemoteControlStatus = RemoteControlClient.make(account: account) ?? FakeRemoteControlStatus()
+            _hosts = State(initialValue: HostDirectory(account: account, status: status))
         }
     }
 
