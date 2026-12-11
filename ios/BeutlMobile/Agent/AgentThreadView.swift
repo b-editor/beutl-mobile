@@ -76,7 +76,7 @@ struct AgentThreadView: View {
                 if model.timeline.rows.isEmpty, model.loadState == .loaded {
                     ContentUnavailableView(
                         "No conversation yet", systemImage: "bubble.left.and.text.bubble.right",
-                        description: Text("Threads you start in Beutl's Agent tab on the desktop show here."))
+                        description: Text("Ask the agent to edit this project."))
                         .frame(maxWidth: 320)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 80)
@@ -101,16 +101,22 @@ struct AgentThreadView: View {
 
     @ViewBuilder
     private var bottom: some View {
-        let question = model.timeline.pendingQuestion
+        let question = model.pendingQuestion
+        let permissions = model.pendingPermissions
         VStack(spacing: 12) {
-            if let permission = model.timeline.pendingPermissions.first {
-                ApprovalCard(model: model, request: permission, waiting: model.timeline.pendingPermissions.count)
+            if let permission = permissions.first {
+                ApprovalCard(model: model, request: permission, waiting: permissions.count)
+                    .id(permission.requestId)
                     .padding(.horizontal, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if let error = model.liveError {
-                StatusCapsule(text: LocalizedStringKey(error), symbol: "exclamationmark.triangle",
+                StatusCapsule(text: error, symbol: "exclamationmark.triangle",
                               retry: model.canRetryCatchUp ? { model.retryCatchUp() } : nil)
+            }
+            if let error = model.actionError {
+                StatusCapsule(text: error, symbol: "exclamationmark.circle", tint: BeutlTheme.missing,
+                              dismiss: { model.actionError = nil })
             }
             if let question {
                 QuestionCard(model: model, request: question)
@@ -118,19 +124,32 @@ struct AgentThreadView: View {
                     .padding(.horizontal, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
-                if model.liveError == nil, !model.canAct {
-                    StatusCapsule(text: "Replying from the phone comes in a later update")
+                if model.queuedMessages > 0 {
+                    StatusCapsule(
+                        text: model.queuedMessages == 1
+                            ? String(localized: "1 message queued. It starts when this turn ends.")
+                            : String(localized: "\(model.queuedMessages) messages queued. They start when this turn ends."),
+                        symbol: "text.line.last.and.arrowtriangle.forward")
                 }
-                AgentComposer(model: model, modelName: model.timeline.model ?? threadModelName,
-                              effort: model.timeline.effort,
-                              waitsOnApproval: !model.timeline.pendingPermissions.isEmpty)
-                    .padding(.horizontal, 12)
+                AgentComposer(
+                    text: $model.draft,
+                    placeholder: permissions.isEmpty
+                        ? String(localized: "Ask anything") : String(localized: "Send feedback to decline this request"),
+                    isRunning: model.isRunning, isSending: model.isSending || model.isStopping,
+                    onSend: { Task { await model.send() } }, onStop: { Task { await model.stop() } }
+                ) {
+                    if let modelName = model.timeline.model ?? threadModelName {
+                        ThreadModelMenu(modelName: modelName, effort: model.timeline.effort)
+                    }
+                }
+                .padding(.horizontal, 12)
             }
         }
         .padding(.top, 6)
         .padding(.bottom, 6)
-        .animation(.easeOut(duration: 0.22), value: model.timeline.pendingPermissions.first?.requestId)
+        .animation(.easeOut(duration: 0.22), value: permissions.first?.requestId)
         .animation(.easeOut(duration: 0.22), value: question?.requestId)
+        .animation(.easeOut(duration: 0.22), value: model.actionError)
     }
 }
 
@@ -159,25 +178,47 @@ private struct LoadEarlierButton: View {
 }
 
 /// A glass capsule above the composer that says something about the thread.
-private struct StatusCapsule: View {
-    let text: LocalizedStringKey
+struct StatusCapsule: View {
+    let text: String
     var symbol = "desktopcomputer"
+    /// The symbol's colour; the text's own when nil.
+    var tint: Color?
     /// Shown as "Try Again" after the text, when what failed can be started again.
     var retry: (() -> Void)?
+    /// Shown as a close button after the text, for a message the user puts away.
+    var dismiss: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 12) {
-            Label(text, systemImage: symbol)
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .foregroundStyle(tint ?? AgentPalette.muted)
+                .accessibilityHidden(true)
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
             if let retry {
                 Button("Try Again", action: retry)
                     .foregroundStyle(BeutlTheme.textPrimary)
             }
+            if let dismiss {
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 28, height: 28)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+            }
         }
         .font(.footnote.weight(.medium))
         .foregroundStyle(AgentPalette.muted)
-        .padding(.horizontal, 16)
+        .padding(.leading, 16)
+        .padding(.trailing, dismiss == nil ? 16 : 8)
+        .padding(.vertical, 6)
         .frame(minHeight: 44)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -246,11 +287,13 @@ struct PillButtonStyle: ButtonStyle {
     }
 }
 
-/// A permission the turn waits on, over the composer: what wants to run and the decisions, one button each.
+/// A permission the turn waits on, over the composer: what wants to run and the decisions, one button each, as T3
+/// Code's mobile approval prompt lays them out. The buttons hold still while an answer is on its way.
 struct ApprovalCard: View {
     let model: AgentThreadModel
     let request: AgentPermissionRequest
     let waiting: Int
+    @State private var chosen: String?
 
     var body: some View {
         RequestCard(eyebrow: "Approval needed", trailing: waiting > 1 ? "1 / \(waiting)" : nil) {
@@ -268,20 +311,24 @@ struct ApprovalCard: View {
                 .frame(maxHeight: 160)
                 .fixedSize(horizontal: false, vertical: true)
             }
-            if !model.canAct {
-                Text("Answer on the desktop for now. Answering from the phone comes in a later update.")
-                    .font(.footnote)
-                    .foregroundStyle(BeutlTheme.attention)
-            }
             VStack(spacing: 8) {
                 ForEach(request.choices, id: \.decision) { choice in
-                    Button(Self.label(choice)) {
-                        Task { try? await model.resolvePermission(request, decision: choice.decision) }
+                    Button {
+                        chosen = choice.decision
+                        Task {
+                            await model.resolvePermission(request, decision: choice.decision)
+                            chosen = nil
+                        }
+                    } label: {
+                        ZStack {
+                            Text(Self.label(choice)).opacity(chosen == choice.decision ? 0 : 1)
+                            if chosen == choice.decision { ProgressView().controlSize(.small) }
+                        }
                     }
                     .buttonStyle(PillButtonStyle(kind: Self.kind(choice.decision)))
                 }
             }
-            .disabled(!model.canAct)
+            .disabled(model.respondingRequestId != nil)
         }
     }
 
@@ -324,14 +371,14 @@ struct QuestionCard: View {
             }
             .frame(maxHeight: 360)
             .fixedSize(horizontal: false, vertical: true)
-            if !model.canAct {
-                Text("Answer on the desktop for now. Answering from the phone comes in a later update.")
-                    .font(.footnote)
-                    .foregroundStyle(BeutlTheme.attention)
+            Button { submit() } label: {
+                ZStack {
+                    Text("Submit answers").opacity(isSubmitting ? 0 : 1)
+                    if isSubmitting { ProgressView().controlSize(.small) }
+                }
             }
-            Button("Submit answers") { submit() }
-                .buttonStyle(PillButtonStyle(kind: isComplete ? .primary : .secondary))
-                .disabled(!model.canAct || !isComplete)
+            .buttonStyle(PillButtonStyle(kind: isComplete ? .primary : .secondary))
+            .disabled(isSubmitting || !isComplete)
         }
     }
 
@@ -387,8 +434,10 @@ struct QuestionCard: View {
                 .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(AgentPalette.border) }
             }
         }
-        .disabled(!model.canAct)
+        .disabled(isSubmitting)
     }
+
+    private var isSubmitting: Bool { model.respondingRequestId == request.requestId }
 
     private func binding(_ id: String) -> Binding<String> {
         Binding(get: { texts[id, default: ""] }, set: { texts[id] = $0 })
@@ -408,22 +457,28 @@ struct QuestionCard: View {
 
     private func submit() {
         let answers = Dictionary(uniqueKeysWithValues: request.questions.map { ($0.id, answers(for: $0)) })
-        Task { try? await model.answer(request, answers: answers) }
+        Task { await model.answer(request, answers: answers) }
     }
 }
 
 // MARK: Composer
 
 /// The message field: a glass pill with attach, the text, the model, dictation, and send (stop while a turn runs and
-/// nothing is typed). Disabled until the desktop takes messages from the phone (b-editor/beutl#5540).
-struct AgentComposer: View {
-    @Bindable var model: AgentThreadModel
-    var modelName: String?
-    var effort: String?
-    var waitsOnApproval = false
+/// nothing is typed), as T3 Code's mobile composer.
+struct AgentComposer<ModelControl: View>: View {
+    @Binding var text: String
+    var placeholder: String
+    var isRunning = false
+    /// A message or a Stop is on its way.
+    var isSending = false
+    /// Whether a message can be sent at all, such as once a provider is chosen.
+    var canSend = true
+    var onSend: () -> Void
+    var onStop: () -> Void = {}
+    @ViewBuilder var modelControl: ModelControl
     @FocusState private var isFocused: Bool
 
-    private var draftIsEmpty: Bool { model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var textIsEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
@@ -437,23 +492,13 @@ struct AgentComposer: View {
                     .frame(width: 44, height: 44)
             }
             .accessibilityLabel("Add")
-            TextField(placeholder, text: $model.draft, axis: .vertical)
+            TextField(placeholder, text: $text, axis: .vertical)
                 .lineLimit(1...4)
                 .focused($isFocused)
+                .foregroundStyle(BeutlTheme.textPrimary)
                 .frame(minHeight: 36)
                 .padding(.vertical, 4)
-            if let modelName {
-                Menu {
-                    Text(modelName)
-                    if let effort { Text(AgentEffort.label(effort)) }
-                } label: {
-                    Image(systemName: "cpu")
-                        .font(.system(size: 16))
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Choose a model")
-                .accessibilityValue(modelName)
-            }
+            modelControl
             Button {
                 isFocused = true
             } label: {
@@ -468,32 +513,50 @@ struct AgentComposer: View {
         .padding(.vertical, 2)
         .padding(.horizontal, 2)
         .glassEffect(.regular, in: .rect(cornerRadius: 27, style: .continuous))
-        .disabled(!model.canAct)
-    }
-
-    private var placeholder: String {
-        waitsOnApproval ? String(localized: "Send feedback to decline this request") : String(localized: "Ask anything")
     }
 
     @ViewBuilder
     private var sendButton: some View {
-        let stops = model.isRunning && draftIsEmpty
+        let stops = isRunning && textIsEmpty
+        let isActive = stops || (!textIsEmpty && canSend)
         Button {
-            Task {
-                if stops { try? await model.stop() } else { try? await model.send() }
-            }
+            if stops { onStop() } else { onSend() }
         } label: {
-            Image(systemName: stops ? "stop.fill" : "arrow.up")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.white.opacity(stops || !draftIsEmpty ? 1 : 0.38))
-                .frame(width: 30, height: 30)
-                .background(stops ? BeutlTheme.missing : (draftIsEmpty ? Color.white.opacity(0.12) : BeutlTheme.accent),
-                            in: .circle)
-                .opacity(model.canAct ? 1 : 0.45)
-                .frame(width: 44, height: 44)
+            ZStack {
+                if isSending {
+                    ProgressView().controlSize(.small).tint(.white)
+                } else {
+                    Image(systemName: stops ? "stop.fill" : "arrow.up")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white.opacity(isActive ? 1 : 0.38))
+                }
+            }
+            .frame(width: 30, height: 30)
+            .background(stops ? BeutlTheme.missing : (isActive ? BeutlTheme.accent : Color.white.opacity(0.12)),
+                        in: .circle)
+            .frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)
-        .disabled(!stops && draftIsEmpty)
+        .disabled(isSending || !isActive)
         .accessibilityLabel(stops ? "Stop turn" : "Send")
+    }
+}
+
+/// The composer's model control in a thread: the model and effort the thread runs on.
+struct ThreadModelMenu: View {
+    let modelName: String
+    var effort: String?
+
+    var body: some View {
+        Menu {
+            Text(modelName)
+            if let effort { Text(AgentEffort.label(effort)) }
+        } label: {
+            Image(systemName: "cpu")
+                .font(.system(size: 16))
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel("Model")
+        .accessibilityValue(modelName)
     }
 }

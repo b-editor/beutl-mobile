@@ -11,7 +11,15 @@ actor FakeAgentSource: AgentSource {
         var isRunning = false
     }
 
-    nonisolated let commands: any AgentCommands
+    /// An action the phone took, as the fake recorded it.
+    enum Action: Equatable, Sendable {
+        case create(providerId: String, model: String?, effort: String?)
+        case send(threadId: String, text: String)
+        case respond(requestId: String, decision: RemotePermissionDecision)
+        case answer(requestId: String, answers: [String: [String]])
+        case cancel(threadId: String)
+    }
+
     private var projects: [String: RemoteProject]
     private var threads: [String: [Thread]]
     private var subscribers: [UUID: (thread: String, continuation: AsyncStream<AgentThreadUpdate>.Continuation)] = [:]
@@ -25,14 +33,23 @@ actor FakeAgentSource: AgentSource {
     private(set) var closeCount = 0
     private(set) var subscribeCount = 0
     private(set) var historyRequests: [RemoteThreadHistoryParams] = []
+    /// The actions taken, in order.
+    private(set) var actions: [Action] = []
+    /// The providers `agents/providers` lists.
+    var agentProviders: RemoteAgentProviders
+    /// When set, the next action throws it instead of running, as a desktop that refuses it.
+    var actionError: (any Error)?
+    /// When set, an action waits until ``releaseActions()``, as a slow desktop.
+    private var isHoldingActions = false
+    private var heldActions: [CheckedContinuation<Void, Never>] = []
+    private var createdThreads = 0
+    private var startedTurns = 0
 
-    init(
-        projects: [RemoteProject] = [], threads: [String: [Thread]] = [:],
-        commands: any AgentCommands = UnavailableAgentCommands()
-    ) {
+    init(projects: [RemoteProject] = [], threads: [String: [Thread]] = [:],
+         providers: RemoteAgentProviders = FakeAgentSource.sampleProviders) {
         self.projects = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.threads = threads
-        self.commands = commands
+        self.agentProviders = providers
     }
 
     // MARK: AgentSource
@@ -111,6 +128,75 @@ actor FakeAgentSource: AgentSource {
         return stream
     }
 
+    // MARK: Acting on threads
+
+    func providers() async throws -> RemoteAgentProviders {
+        try await takeAction()
+        return agentProviders
+    }
+
+    func createThread(projectId: String, providerId: String, model: String?, reasoningEffort: String?) async throws
+        -> String
+    {
+        try await takeAction()
+        actions.append(.create(providerId: providerId, model: model, effort: reasoningEffort))
+        createdThreads += 1
+        let id = "new-thread-\(createdThreads)"
+        let provider = agentProviders.providers.first { $0.id == providerId }
+        let summary = RemoteThreadSummary(
+            id: id, title: "", provider: providerId, isPinned: false, isArchived: false, isUnread: false,
+            state: .idle, updatedAt: Date.now.formatted(.iso8601),
+            model: model ?? provider?.models.first { $0.isDefault == true }?.id ?? provider?.models.first?.id)
+        setThreads((threads[projectId] ?? []) + [Thread(summary: summary, events: [])], projectId: projectId)
+        return id
+    }
+
+    /// Starts a turn with the message, or queues it behind the running turn (which the fake never starts).
+    func send(projectId: String, threadId: String, text: String) async throws -> RemoteThreadSent {
+        try await takeAction()
+        guard let thread = thread(projectId, threadId) else { throw Self.noThread }
+        actions.append(.send(threadId: threadId, text: text))
+        if thread.isRunning { return RemoteThreadSent(isQueued: true) }
+        startedTurns += 1
+        let turn = FakeTurn(threadId: threadId, turnId: "sent-\(startedTurns)", at: .now)
+        turn.user(text)
+        send(turn.events, projectId: projectId, threadId: threadId)
+        return RemoteThreadSent(turnId: turn.turnId)
+    }
+
+    /// Resolves a waiting permission; one that waits no more is refused with `-32018`, as the desktop does.
+    func respondPermission(projectId: String, threadId: String, requestId: String,
+                           decision: RemotePermissionDecision) async throws
+    {
+        try await takeAction()
+        actions.append(.respond(requestId: requestId, decision: decision))
+        guard let waiting = waitingTurn(projectId, threadId, requestId) else { throw Self.alreadyAnswered }
+        send([.permissionResolved(AgentPermissionResolved(
+            requestId: requestId, decision: decision.rawValue, threadId: threadId, turnId: waiting.turnId,
+            timestamp: Date.now.formatted(.iso8601)))], projectId: projectId, threadId: threadId)
+    }
+
+    func answerQuestion(projectId: String, threadId: String, requestId: String, answers: [String: [String]])
+        async throws
+    {
+        try await takeAction()
+        actions.append(.answer(requestId: requestId, answers: answers))
+        guard let waiting = waitingTurn(projectId, threadId, requestId) else { throw Self.alreadyAnswered }
+        send([.userQuestionResolved(AgentUserQuestionResolved(
+            requestId: requestId, answered: true, threadId: threadId, turnId: waiting.turnId,
+            timestamp: Date.now.formatted(.iso8601)))], projectId: projectId, threadId: threadId)
+    }
+
+    func cancelTurn(projectId: String, threadId: String) async throws {
+        try await takeAction()
+        actions.append(.cancel(threadId: threadId))
+        guard let thread = thread(projectId, threadId), thread.isRunning else { return }
+        let turnId = thread.events.last?.turnId
+        send([.turnCancelled(AgentTurnCancelled(
+            threadId: threadId, turnId: turnId, timestamp: Date.now.formatted(.iso8601)))],
+             projectId: projectId, threadId: threadId)
+    }
+
     // MARK: Driving the fake
 
     /// Stores events as the desktop would and sends them to the thread's subscribers.
@@ -165,6 +251,67 @@ actor FakeAgentSource: AgentSource {
     func setHistoryError(_ error: (any Error)?) {
         historyError = error
     }
+
+    func setProviders(_ providers: RemoteAgentProviders) {
+        agentProviders = providers
+    }
+
+    /// The next action throws `error` instead of running.
+    func failNextAction(_ error: any Error) {
+        actionError = error
+    }
+
+    /// Actions wait until ``releaseActions()``.
+    func holdActions() {
+        isHoldingActions = true
+    }
+
+    func releaseActions() {
+        isHoldingActions = false
+        let held = heldActions
+        heldActions = []
+        for continuation in held { continuation.resume() }
+    }
+
+    private func takeAction() async throws {
+        if isHoldingActions {
+            await withCheckedContinuation { heldActions.append($0) }
+        }
+        if let error = actionError {
+            actionError = nil
+            throw error
+        }
+    }
+
+    /// The turn of a permission or question request that still waits for an answer.
+    private func waitingTurn(_ projectId: String, _ threadId: String, _ requestId: String) -> Waiting? {
+        var turn: Waiting?
+        for event in thread(projectId, threadId)?.events ?? [] {
+            switch event {
+            case .permissionRequested(let requested) where requested.request.requestId == requestId:
+                turn = Waiting(turnId: requested.turnId)
+            case .userQuestionRequested(let requested) where requested.request.requestId == requestId:
+                turn = Waiting(turnId: requested.turnId)
+            case .permissionResolved(let resolved) where resolved.requestId == requestId:
+                turn = nil
+            case .userQuestionResolved(let resolved) where resolved.requestId == requestId:
+                turn = nil
+            case .turnCompleted, .turnFailed, .turnCancelled:
+                turn = nil
+            default:
+                break
+            }
+        }
+        return turn
+    }
+
+    private struct Waiting {
+        let turnId: String?
+    }
+
+    static let alreadyAnswered = RemoteRPCError(
+        code: AgentActionError.alreadyAnswered, message: "The request waits for no answer.")
+    private static let noThread = RemoteRPCError(code: -32016, message: "The thread is not in the project.")
 
     // MARK: Internals
 

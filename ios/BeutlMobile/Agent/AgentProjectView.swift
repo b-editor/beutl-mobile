@@ -29,8 +29,11 @@ struct AgentProjectView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .onChange(of: model.threads.map(\.id), initial: true) { _, ids in
-                    // The iPad always shows a thread when there is one.
-                    if model.selectedThreadId == nil { model.selectedThreadId = ids.first }
+                    // The iPad always shows a thread when there is one, unless a new one is being started.
+                    if model.selectedThreadId == nil, model.newThread == nil { model.selectedThreadId = ids.first }
+                }
+                .onChange(of: model.selectedThreadId) { _, id in
+                    if id != nil, model.newThread != nil { model.endNewThread(selecting: nil) }
                 }
             } else {
                 threadList
@@ -40,16 +43,31 @@ struct AgentProjectView: View {
         .navigationTitle(project.name)
         .navigationSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { newThreadButton }
+        }
         .navigationDestination(for: AgentThreadRoute.self) { route in
-            AgentThreadView(model: model.threadModel(for: route.threadId), threadModelName: model.thread(route.threadId)?.model)
-                .background { AgentBackdropView(source: backdrop) }
-                .navigationTitle(model.thread(route.threadId).map { AgentThreadRow(thread: $0).title } ?? "")
-                .navigationSubtitle(model.thread(route.threadId).map { AgentThreadRow(thread: $0).providerLine } ?? "")
-                .navigationBarTitleDisplayMode(.inline)
+            AgentThreadScreen(project: model, threadId: route.threadId, backdrop: backdrop)
                 // Opened straight onto a thread (state restoration), the list under it has not loaded the project.
                 .task { await model.openIfNeeded() }
         }
+        .navigationDestination(for: AgentNewThreadRoute.self) { _ in
+            AgentNewThreadScreen(project: model, backdrop: backdrop)
+                .task { await model.openIfNeeded() }
+        }
         .task { await model.run() }
+    }
+
+    /// Starts a thread: on a phone on its own screen, on an iPad beside the list.
+    @ViewBuilder
+    private var newThreadButton: some View {
+        if sizeClass == .regular {
+            Button("New Thread", systemImage: "square.and.pencil") { model.beginNewThread() }
+        } else {
+            NavigationLink(value: AgentNewThreadRoute()) {
+                Label("New Thread", systemImage: "square.and.pencil")
+            }
+        }
     }
 
     private var subtitle: String {
@@ -78,10 +96,19 @@ struct AgentProjectView: View {
             }
         case .loaded:
             if model.threads.isEmpty {
-                ContentUnavailableView(
-                    "No Threads",
-                    systemImage: "bubble.left.and.bubble.right",
-                    description: Text("Threads you start in Beutl's Agent tab on the desktop appear here."))
+                ContentUnavailableView {
+                    Label("No Threads", systemImage: "bubble.left.and.bubble.right")
+                } description: {
+                    Text("Start a thread to ask the agent to edit this project.")
+                } actions: {
+                    if sizeClass == .regular {
+                        Button("New Thread") { model.beginNewThread() }
+                            .buttonStyle(.glassProminent)
+                    } else {
+                        NavigationLink("New Thread", value: AgentNewThreadRoute())
+                            .buttonStyle(.glassProminent)
+                    }
+                }
             } else {
                 List(selection: sizeClass == .regular ? $model.selectedThreadId : nil) {
                     ForEach(model.threads, id: \.id) { thread in
@@ -133,7 +160,9 @@ struct AgentProjectView: View {
 
     @ViewBuilder
     private var selectedThread: some View {
-        if let id = model.selectedThreadId {
+        if let draft = model.newThread {
+            AgentNewThreadView(model: draft, project: model) { model.endNewThread(selecting: $0) }
+        } else if let id = model.selectedThreadId {
             AgentThreadView(model: model.threadModel(for: id), threadModelName: model.thread(id)?.model)
                 .id(id)
         } else if model.loadState == .loaded {

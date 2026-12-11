@@ -28,8 +28,20 @@ final class AgentThreadModel {
     /// Whole inputs and outputs of tool calls (`threads/toolOutput`), fetched when a cut one is opened.
     private(set) var toolOutputs: [String: RemoteToolOutput] = [:]
     private(set) var isLoadingEarlier = false
-    /// What the composer holds. Sending waits for b-editor/beutl#5540.
+    /// What the composer holds.
     var draft = ""
+    /// A message is on its way to the desktop.
+    private(set) var isSending = false
+    /// A Stop is on its way to the desktop.
+    private(set) var isStopping = false
+    /// The permission or question whose answer is on its way to the desktop.
+    private(set) var respondingRequestId: String?
+    /// Requests this phone answered, or found answered elsewhere, before their resolved event came.
+    private(set) var answeredRequestIds: Set<String> = []
+    /// Messages the desktop queued behind the running turn, which start one per turn.
+    private(set) var queuedMessages = 0
+    /// Why the last action failed, such as a project the desktop has not loaded or a busy thread, until dismissed.
+    var actionError: String?
 
     /// Turns the subscription replaced or added to since it (last) started: newer than any page of history.
     @ObservationIgnored private var live: Set<String> = []
@@ -51,8 +63,15 @@ final class AgentThreadModel {
         self.resyncRetryDelay = resyncRetryDelay
     }
 
-    /// Whether the phone can send, answer and stop here. False until b-editor/beutl#5540.
-    var canAct: Bool { source.commands.isAvailable }
+    /// The permissions the turn waits on, less those answered and not yet resolved.
+    var pendingPermissions: [AgentPermissionRequest] {
+        timeline.pendingPermissions.filter { !answeredRequestIds.contains($0.requestId) }
+    }
+
+    /// The question the turn waits on, unless it was answered and not yet resolved.
+    var pendingQuestion: AgentQuestionRequest? {
+        timeline.pendingQuestion.flatMap { answeredRequestIds.contains($0.requestId) ? nil : $0 }
+    }
 
     var hasEarlier: Bool { transcript.hasEarlier }
 
@@ -87,7 +106,9 @@ final class AgentThreadModel {
             live.formUnion(transcript.apply(batch))
             for entry in batch.events {
                 switch entry.event {
-                case .turnStarted: isRunning = true
+                case .turnStarted:
+                    isRunning = true
+                    queuedMessages = max(queuedMessages - 1, 0)
                 case .turnCompleted, .turnFailed, .turnCancelled: isRunning = false
                 default: break
                 }
@@ -141,27 +162,67 @@ final class AgentThreadModel {
         return output
     }
 
-    // MARK: Commands (b-editor/beutl#5540)
+    // MARK: Acting (`threads.write`)
 
-    func send() async throws {
+    /// Sends the draft. The draft is kept when the desktop refuses it, so nothing typed is lost.
+    func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        try await source.commands.send(projectId: projectId, threadId: threadId, text: text)
-        draft = ""
+        guard !text.isEmpty, !isSending else { return }
+        isSending = true
+        defer { isSending = false }
+        do {
+            let sent = try await source.send(projectId: projectId, threadId: threadId, text: text)
+            actionError = nil
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
+            if sent.isQueued == true { queuedMessages += 1 }
+        } catch {
+            actionError = AgentActionError.message(error)
+        }
     }
 
-    func resolvePermission(_ request: AgentPermissionRequest, decision: String) async throws {
-        try await source.commands.resolvePermission(
-            projectId: projectId, threadId: threadId, requestId: request.requestId, decision: decision)
+    /// Stops the running turn.
+    func stop() async {
+        guard !isStopping else { return }
+        isStopping = true
+        defer { isStopping = false }
+        do {
+            try await source.cancelTurn(projectId: projectId, threadId: threadId)
+            actionError = nil
+        } catch {
+            actionError = AgentActionError.message(error)
+        }
     }
 
-    func answer(_ request: AgentQuestionRequest, answers: [String: [String]]) async throws {
-        try await source.commands.answer(
-            projectId: projectId, threadId: threadId, requestId: request.requestId, answers: answers)
+    func resolvePermission(_ request: AgentPermissionRequest, decision: String) async {
+        guard let decision = RemotePermissionDecision(rawValue: decision) else { return }
+        await respond(to: request.requestId) {
+            try await self.source.respondPermission(
+                projectId: self.projectId, threadId: self.threadId, requestId: request.requestId, decision: decision)
+        }
     }
 
-    func stop() async throws {
-        try await source.commands.stop(projectId: projectId, threadId: threadId)
+    func answer(_ request: AgentQuestionRequest, answers: [String: [String]]) async {
+        await respond(to: request.requestId) {
+            try await self.source.answerQuestion(
+                projectId: self.projectId, threadId: self.threadId, requestId: request.requestId, answers: answers)
+        }
+    }
+
+    /// Answers a request once. The card goes as soon as the desktop takes the answer, before its resolved event; a
+    /// request answered elsewhere first (`-32018`) goes quietly, and its resolved event says how it was answered.
+    private func respond(to requestId: String, _ action: @escaping () async throws -> Void) async {
+        guard respondingRequestId == nil, !answeredRequestIds.contains(requestId) else { return }
+        respondingRequestId = requestId
+        defer { respondingRequestId = nil }
+        do {
+            try await action()
+            actionError = nil
+            answeredRequestIds.insert(requestId)
+        } catch where AgentActionError.isAlreadyAnswered(error) {
+            answeredRequestIds.insert(requestId)
+        } catch {
+            actionError = AgentActionError.message(error)
+        }
     }
 
     // MARK: Loading
@@ -234,6 +295,9 @@ final class AgentThreadModel {
 
     private func refresh() {
         timeline = AgentTimeline.build(transcript.turns, isRunning: isRunning)
+        // Forget answers whose requests the timeline no longer holds.
+        let waiting = Set(timeline.pendingPermissions.map(\.requestId) + [timeline.pendingQuestion?.requestId].compactMap(\.self))
+        answeredRequestIds.formIntersection(waiting)
         if !transcript.turns.isEmpty { loadState = .loaded }
     }
 }

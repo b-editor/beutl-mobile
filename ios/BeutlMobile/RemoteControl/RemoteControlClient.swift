@@ -40,7 +40,9 @@ final class RemoteControlClient: RemoteControlStatus {
         self.approvalRetry = approvalRetry
         self.backoff = backoff
         var options = options
-        for capability in [RemoteProjectMethods.capability, RemoteThreadMethods.capability]
+        for capability in [
+            RemoteProjectMethods.capability, RemoteThreadMethods.capability, RemoteThreadMethods.writeCapability,
+        ]
             where !options.capabilities.contains(capability)
         {
             options.capabilities.append(capability)

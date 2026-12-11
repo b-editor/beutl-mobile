@@ -22,6 +22,8 @@ final class AgentProjectModel {
     private(set) var hasMoreThreads = false
     /// The thread shown beside the list on an iPad.
     var selectedThreadId: String?
+    /// The thread being started beside the list on an iPad, in place of the selected one.
+    private(set) var newThread: AgentNewThreadModel?
 
     /// One model per thread opened, kept while the screen lives so going back and forth keeps its conversation.
     @ObservationIgnored private var isOpening = false
@@ -76,6 +78,23 @@ final class AgentProjectModel {
         let model = AgentThreadModel(projectId: projectId, threadId: threadId, source: source)
         threadModels[threadId] = model
         return model
+    }
+
+    /// A draft of a new thread, for the screen that starts one.
+    func makeNewThread() -> AgentNewThreadModel {
+        AgentNewThreadModel(projectId: projectId, source: source)
+    }
+
+    /// Shows a new thread's draft beside the list on an iPad.
+    func beginNewThread() {
+        if newThread == nil { newThread = makeNewThread() }
+        selectedThreadId = nil
+    }
+
+    /// The draft beside the list became a thread, or another thread was chosen.
+    func endNewThread(selecting threadId: String?) {
+        newThread = nil
+        if let threadId { selectedThreadId = threadId }
     }
 
     func thread(_ id: String) -> RemoteThreadSummary? {

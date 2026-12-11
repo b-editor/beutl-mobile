@@ -11,6 +11,15 @@ enum RemoteThreadMethods {
     static let toolOutput = "threads/toolOutput"
     static let openProject = "projects/open"
     static let closeProject = "projects/close"
+
+    /// The capability of the methods that act on threads.
+    static let writeCapability = "threads.write"
+    static let providers = "agents/providers"
+    static let create = "threads/create"
+    static let send = "threads/send"
+    static let respondPermission = "threads/respondPermission"
+    static let answerQuestion = "threads/answerQuestion"
+    static let cancelTurn = "threads/cancelTurn"
 }
 
 /// The desktop's Beutl does not show its agent threads to phones; it is older than this app.
@@ -20,24 +29,26 @@ struct RemoteThreadsUnsupportedError: LocalizedError, Equatable, Sendable {
     }
 }
 
+/// The desktop's Beutl shows its agent threads to phones but takes no actions from them; it is older than this app.
+struct RemoteThreadActionsUnsupportedError: LocalizedError, Equatable, Sendable {
+    var errorDescription: String? {
+        String(localized: "Update Beutl on the desktop to reply from the phone.")
+    }
+}
+
 /// An ``AgentSource`` on one desktop's ``RemoteHostConnection``.
 ///
 /// Requests wait until the connection is on a session. Events whose type this app does not know (from a newer
 /// desktop) are skipped, not treated as a broken message.
 actor RemoteAgentSource: AgentSource {
     nonisolated let connection: RemoteHostConnection
-    nonisolated let commands: any AgentCommands
     private let retryDelay: Duration
     /// Subscriptions open per thread. The desktop holds one per thread and session, so only the last one to end
     /// unsubscribes: a thread screen that goes away must not end the one that replaced it.
     private var subscriberCounts: [String: Int] = [:]
 
-    init(
-        connection: RemoteHostConnection, commands: any AgentCommands = UnavailableAgentCommands(),
-        retryDelay: Duration = .milliseconds(200)
-    ) {
+    init(connection: RemoteHostConnection, retryDelay: Duration = .milliseconds(200)) {
         self.connection = connection
-        self.commands = commands
         self.retryDelay = retryDelay
     }
 
@@ -152,6 +163,65 @@ actor RemoteAgentSource: AgentSource {
             for task in tasks { task.cancel() }
         }
         return stream
+    }
+
+    // MARK: Acting on threads
+
+    func providers() async throws -> RemoteAgentProviders {
+        let result = try await act(RemoteThreadMethods.providers, params: nil)
+        return try decode(RemoteAgentProviders.self, from: result, method: RemoteThreadMethods.providers)
+    }
+
+    func createThread(projectId: String, providerId: String, model: String?, reasoningEffort: String?) async throws
+        -> String
+    {
+        let params = try JSONValue.encode(RemoteThreadCreateParams(
+            projectId: projectId, providerId: providerId, model: model, reasoningEffort: reasoningEffort))
+        let result = try await act(RemoteThreadMethods.create, params: params)
+        return try decode(RemoteThreadCreated.self, from: result, method: RemoteThreadMethods.create).threadId
+    }
+
+    func send(projectId: String, threadId: String, text: String) async throws -> RemoteThreadSent {
+        let params = try JSONValue.encode(RemoteThreadSendParams(projectId: projectId, threadId: threadId, text: text))
+        let result = try await act(RemoteThreadMethods.send, params: params)
+        return try decode(RemoteThreadSent.self, from: result, method: RemoteThreadMethods.send)
+    }
+
+    func respondPermission(projectId: String, threadId: String, requestId: String,
+                           decision: RemotePermissionDecision) async throws
+    {
+        let params = try JSONValue.encode(RemotePermissionResponseParams(
+            projectId: projectId, threadId: threadId, requestId: requestId, decision: decision))
+        _ = try await act(RemoteThreadMethods.respondPermission, params: params)
+    }
+
+    func answerQuestion(projectId: String, threadId: String, requestId: String, answers: [String: [String]])
+        async throws
+    {
+        let params = try JSONValue.encode(RemoteQuestionAnswerParams(
+            projectId: projectId, threadId: threadId, requestId: requestId,
+            answers: answers.mapValues { .array($0.map(JSONValue.string)) }))
+        _ = try await act(RemoteThreadMethods.answerQuestion, params: params)
+    }
+
+    func cancelTurn(projectId: String, threadId: String) async throws {
+        let params = try JSONValue.encode(RemoteThreadParams(projectId: projectId, threadId: threadId))
+        _ = try await act(RemoteThreadMethods.cancelTurn, params: params)
+    }
+
+    /// Sends an action once the connection is on a session. Unlike a read, an action whose session ended before it
+    /// was answered is not sent again: it may have run on the desktop, and a message must not run twice.
+    private func act(_ method: String, params: JSONValue?) async throws -> JSONValue {
+        while true {
+            try await waitUntilConnected()
+            if let session = await connection.session, await !session.isClosed {
+                guard await session.supports(RemoteThreadMethods.writeCapability) else {
+                    throw RemoteThreadActionsUnsupportedError()
+                }
+                return try await session.request(method, params: params)
+            }
+            try await Task.sleep(for: retryDelay)
+        }
     }
 
     private func endSubscription(_ params: RemoteThreadParams, connection: RemoteHostConnection) async {
