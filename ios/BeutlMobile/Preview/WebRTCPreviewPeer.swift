@@ -16,11 +16,13 @@ final class PreviewVideoTrack {
 /// Web viewer makes it, so the desktop answers it with the same VP8 stream.
 @MainActor
 final class WebRTCPreviewPeer: PreviewPeer {
-    /// One factory for the app: it owns WebRTC's threads.
+    /// One factory for the app: it owns WebRTC's threads. It plays audio through ``PlaybackOnlyAudioDevice``, so the
+    /// preview never turns the microphone on.
     private static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
         return RTCPeerConnectionFactory(
-            encoderFactory: RTCDefaultVideoEncoderFactory(), decoderFactory: RTCDefaultVideoDecoderFactory())
+            encoderFactory: RTCDefaultVideoEncoderFactory(), decoderFactory: RTCDefaultVideoDecoderFactory(),
+            audioDevice: PlaybackOnlyAudioDevice())
     }()
 
     let events: AsyncStream<PreviewPeerEvent>
@@ -55,7 +57,7 @@ final class WebRTCPreviewPeer: PreviewPeer {
         let video = RTCRtpTransceiverInit()
         video.direction = .recvOnly
         let videoTransceiver = connection.addTransceiver(of: .video, init: video)
-        // Audio is offered as the Beutl Web viewer does; the phone's stream carries none yet (b-editor/beutl#5546).
+        // Audio is offered as the Beutl Web viewer does: the desktop sends what its own player plays.
         let audio = RTCRtpTransceiverInit()
         audio.direction = .recvOnly
         connection.addTransceiver(of: .audio, init: audio)
