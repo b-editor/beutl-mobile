@@ -135,16 +135,32 @@ final class AgentThreadModel {
         startResync()
     }
 
-    /// Loads the page before the first turn held, when the conversation is scrolled to its top.
+    /// Loads the page before the first turn held, when the conversation is scrolled to its top. A page that adds
+    /// nothing, as one holding only the start of a long turn already held whole, is followed by the page before it,
+    /// so a tap always shows something earlier while there is some. A page that fails says so in ``actionError``.
     func loadEarlier() async {
-        guard transcript.hasEarlier, let start = transcript.historyStart, !isLoadingEarlier else { return }
+        guard transcript.hasEarlier, transcript.historyStart != nil, !isLoadingEarlier else { return }
         isLoadingEarlier = true
         defer { isLoadingEarlier = false }
         let generation = generation
-        guard let page = try? await source.history(projectId: projectId, threadId: threadId, before: start, maxTurns: nil),
-              generation == self.generation, transcript.historyStart == start else { return }
-        transcript.prepend(page)
-        refresh()
+        for _ in 0..<maxResyncPages {
+            guard transcript.hasEarlier, let start = transcript.historyStart else { return }
+            let page: RemoteThreadHistory
+            do {
+                page = try await source.history(projectId: projectId, threadId: threadId, before: start, maxTurns: nil)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == self.generation else { return }
+                actionError = String(localized: "Earlier activity could not be loaded. \(AgentActionError.message(error))")
+                return
+            }
+            // A resync replaced the held turns meanwhile; its pages are newer than this one.
+            guard generation == self.generation, transcript.historyStart == start else { return }
+            let added = transcript.prepend(page)
+            refresh()
+            if added { return }
+        }
     }
 
     /// Loads the newest page again, as after an error.

@@ -52,8 +52,10 @@ actor FakeAgentSource: AgentSource {
     private var startedTurns = 0
 
     init(projects: [RemoteProject] = [], threads: [String: [Thread]] = [:],
-         providers: RemoteAgentProviders = FakeAgentSource.sampleProviders, historyDelay: Duration = .zero) {
+         providers: RemoteAgentProviders = FakeAgentSource.sampleProviders, historyDelay: Duration = .zero,
+         maxPageEvents: Int = .max) {
         self.historyDelay = historyDelay
+        self.maxPageEvents = maxPageEvents
         self.projects = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.threads = threads
         self.agentProviders = providers
