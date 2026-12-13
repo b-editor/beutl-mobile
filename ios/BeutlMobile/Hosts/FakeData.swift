@@ -5,7 +5,8 @@ import Foundation
 /// `connected` or `signed-out`. Add `-BeutlFakeOpen <project>[/<thread>]` to start on a project's agent screen
 /// (and on one of its threads), and `-BeutlFakeTab preview` or `-BeutlFakeTab fullscreen` to start on its preview,
 /// or on the preview in full screen. `-BeutlFakeHistoryDelay <ms>` makes each page of thread history arrive that late,
-/// as over the relay.
+/// as over the relay, and `-BeutlFakePageEvents <n>` holds each page to `n` events, as the desktop's size limit cuts
+/// pages of large tool calls inside a turn.
 enum FakeData {
     static var scenario: String? { UserDefaults.standard.string(forKey: "BeutlFakeData") }
 
@@ -61,7 +62,10 @@ enum FakeData {
         let status = FakeRemoteControlStatus(
             onlinePeers: peers, deviceFingerprint: phone, projects: FakeProjectListSource.sample(),
             agent: FakeAgentSource.sample(
-                historyDelay: .milliseconds(UserDefaults.standard.integer(forKey: "BeutlFakeHistoryDelay"))), preview: FakePreviewSource.sample())
+                historyDelay: .milliseconds(UserDefaults.standard.integer(forKey: "BeutlFakeHistoryDelay")),
+                maxPageEvents: UserDefaults.standard.object(forKey: "BeutlFakePageEvents") == nil
+                    ? .max : max(1, UserDefaults.standard.integer(forKey: "BeutlFakePageEvents"))),
+            preview: FakePreviewSource.sample())
         switch scenario {
         case "approval": status.states[studio] = .approvalPending
         case "control-off": status.states[studio] = .controlOff

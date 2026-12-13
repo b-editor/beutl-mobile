@@ -49,7 +49,11 @@ struct AgentTranscript: Equatable, Sendable {
 
     /// Puts a page from before the first held event in front of the held turns. A turn the page ends inside of, or
     /// events at the start of the held turns that belong to the page's last turn, are joined into one turn.
-    mutating func prepend(_ page: RemoteThreadHistory) {
+    ///
+    /// Returns whether the page added events. A page that holds only the start of a turn held whole, as a long turn
+    /// the subscription replaced spans several pages, adds none, though it still moves ``historyStart`` back.
+    @discardableResult
+    mutating func prepend(_ page: RemoteThreadHistory) -> Bool {
         var older = Self.group(page.events)
         if let first = turns.first, let last = older.last {
             if let id = first.turnId, id == last.turnId, wholeTurns.contains(id) {
@@ -59,9 +63,11 @@ struct AgentTranscript: Equatable, Sendable {
                 turns.removeFirst()
             }
         }
+        let added = older.contains { !$0.events.isEmpty }
         turns = older + turns
         historyStart = page.start
         hasEarlier = page.hasMore
+        return added
     }
 
     /// Merges the newest pages of history, fetched after a subscription started (on opening a thread, or again after

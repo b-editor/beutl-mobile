@@ -120,6 +120,79 @@ struct AgentThreadModelTests {
         #expect(texts(model) == ["user:first", "reply:one", "user:long", "worked[group:Ran 6 tools]", "reply:done"])
     }
 
+    /// The latest turn as the long one of ``joinsATurnSplitAcrossPages()``, with a short turn before it.
+    private static func longLatestTurn() -> (first: FakeTurn, long: FakeTurn) {
+        let first = Self.turn("t1").user("first").message("one").completed()
+        let long = Self.turn("t2", minute: 2).user("long")
+        for index in 0..<6 { long.toolStarted("c\(index)", "tool\(index)").toolCompleted("c\(index)", output: "ok") }
+        long.message("done").completed()
+        return (first, long)
+    }
+
+    @Test func loadingEarlierGoesPastPagesThatHoldOnlyAWholeTurnsStart() async {
+        // The subscription holds the long latest turn whole, and the desktop's pages are too small for it (as its
+        // byte limit makes them for a turn of many tool calls): the pages before the newest hold only its start.
+        let (first, long) = Self.longLatestTurn()
+        let source = source(first.events + long.events)
+        await source.setMaxPageEvents(6)
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory && model.transcript.wholeTurns.contains("t2") }
+        defer { task.cancel() }
+        #expect(model.transcript.turns.map(\.id) == ["t2"])
+
+        // One tap shows the turn before it.
+        await model.loadEarlier()
+        #expect(model.transcript.turns.map(\.id) == ["t1", "t2"])
+        #expect(model.transcript.turns.last?.events.count == long.events.count)
+        #expect(texts(model).prefix(2) == ["reply:one", "user:long"])
+        #expect(model.actionError == nil)
+        #expect(!model.isLoadingEarlier)
+    }
+
+    @Test func aPageThatFailsToLoadSaysSo() async {
+        let source = source(Self.turns(12))
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory }
+        defer { task.cancel() }
+
+        await source.failNextHistory(RemoteRPCError(code: RemoteErrorCodes.internalError, message: "Disk error."))
+        await model.loadEarlier()
+        #expect(model.actionError?.contains("Disk error.") == true)
+        #expect(model.transcript.turns.map(\.id) == (3...12).map { "t\($0)" })
+        #expect(model.hasEarlier)
+
+        // Another tap loads it.
+        model.actionError = nil
+        await model.loadEarlier()
+        #expect(model.transcript.turns.map(\.id) == (1...12).map { "t\($0)" })
+        #expect(model.actionError == nil)
+    }
+
+    @Test func aTurnWhoseStartIsNotHeldFoldsItsWork() async {
+        let (first, long) = Self.longLatestTurn()
+        let last = Self.turn("t3", minute: 4).user("q3").message("a3").completed()
+        let source = source(first.events + long.events + last.events)
+        // The newest page holds the last turn and the end of the long one.
+        await source.setMaxPageEvents(last.events.count + 9)
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory && model.transcript.wholeTurns.contains("t3") }
+        defer { task.cancel() }
+        #expect(model.transcript.turns.map(\.id) == ["t2", "t3"])
+        #expect(model.transcript.turns[0].events.first.map { if case .userMessage = $0.event { true } else { false } } == false)
+
+        // The long turn's held work is one finished section, then its reply.
+        #expect(texts(model) == ["worked[group:Ran 3 tools]", "reply:done", "user:q3", "reply:a3"])
+        #expect(model.timeline.rows.first?.id == "work/t2/0")
+        #expect(!model.timeline.rows.contains { $0.id.hasPrefix("loose/") })
+
+        // With its start in, the whole turn is the same one section.
+        while model.hasEarlier { await model.loadEarlier() }
+        #expect(texts(model) == [
+            "user:first", "reply:one", "user:long", "worked[group:Ran 6 tools]", "reply:done", "user:q3", "reply:a3",
+        ])
+        #expect(model.timeline.rows.filter { $0.id.hasPrefix("work/t2/") }.map(\.id) == ["work/t2/0"])
+    }
+
     // MARK: Live events
 
     @Test func mergesTextDeltasIntoTheMessageBeingWritten() async {

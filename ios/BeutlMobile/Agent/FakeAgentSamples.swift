@@ -165,7 +165,7 @@ extension FakeAgentSource {
         defaultProviderId: "claude", defaultPermissionMode: .supervised)
 
     /// Threads like the ones a desktop's agents leave, for the projects of ``FakeProjectListSource/sample(now:)``.
-    static func sample(now: Date = .now, historyDelay: Duration = .zero) -> FakeAgentSource {
+    static func sample(now: Date = .now, historyDelay: Duration = .zero, maxPageEvents: Int = .max) -> FakeAgentSource {
         func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
         func iso(_ date: Date) -> String { date.formatted(.iso8601) }
         let projects = FakeProjectListSource.sampleProjects(now: now)
@@ -306,6 +306,6 @@ extension FakeAgentSource {
                     events: logo),
             ],
         ]
-        return FakeAgentSource(projects: projects, threads: threads, historyDelay: historyDelay)
+        return FakeAgentSource(projects: projects, threads: threads, historyDelay: historyDelay, maxPageEvents: maxPageEvents)
     }
 }

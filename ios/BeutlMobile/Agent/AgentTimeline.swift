@@ -31,6 +31,9 @@ struct AgentTimeline: Equatable, Sendable {
         var builder = Builder()
         let latest = turns.last?.turnId
         for turn in turns {
+            if let turnId = turn.turnId, let first = turn.events.first {
+                builder.startCutTurn(turnId, at: first.event)
+            }
             for entry in turn.events {
                 builder.apply(entry)
             }
@@ -715,6 +718,20 @@ extension AgentTimeline {
             default:
                 break
             }
+        }
+
+        /// A turn whose start is not held (a page of history that starts inside it) gets its section where its
+        /// first held event is, so its work folds as a whole turn's does. The section keeps the ID a whole turn's
+        /// first section has, so it stays one section, folded or open as it was, once the page holding the start
+        /// comes in.
+        mutating func startCutTurn(_ turn: String, at event: AgentTimelineEvent) {
+            switch event {
+            case .userMessage, .turnStarted: return
+            default: break
+            }
+            guard headers[turn] == nil else { return }
+            headers[turn] = Header(startedAt: ProjectRow.parseDate(event.timestamp), duration: nil, segment: 0)
+            items.append(.header(turn: turn, segment: 0))
         }
 
         /// A turn that ended without saying so (the desktop or the agent stopped): its section and running tools end
