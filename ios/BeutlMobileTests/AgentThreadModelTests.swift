@@ -193,6 +193,21 @@ struct AgentThreadModelTests {
         #expect(model.timeline.rows.filter { $0.id.hasPrefix("work/t2/") }.map(\.id) == ["work/t2/0"])
     }
 
+    @Test func aTurnCutAfterItsUserMessageFoldsItsWork() async {
+        let (first, long) = Self.longLatestTurn()
+        let last = Self.turn("t3", minute: 4).user("q3").message("a3").completed()
+        let source = source(first.events + long.events + last.events)
+        // The newest page starts at the long turn's turnStarted, just after its user message.
+        await source.setMaxPageEvents(last.events.count + long.events.count - 1)
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory && model.transcript.wholeTurns.contains("t3") }
+        defer { task.cancel() }
+        #expect(model.transcript.turns.first?.events.first.map { if case .turnStarted = $0.event { true } else { false } } == true)
+
+        #expect(texts(model) == ["worked[group:Ran 6 tools]", "reply:done", "user:q3", "reply:a3"])
+        #expect(!model.timeline.rows.contains { $0.id.hasPrefix("loose/") })
+    }
+
     // MARK: Live events
 
     @Test func mergesTextDeltasIntoTheMessageBeingWritten() async {

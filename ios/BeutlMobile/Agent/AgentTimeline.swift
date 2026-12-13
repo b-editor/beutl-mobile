@@ -723,12 +723,9 @@ extension AgentTimeline {
         /// A turn whose start is not held (a page of history that starts inside it) gets its section where its
         /// first held event is, so its work folds as a whole turn's does. The section keeps the ID a whole turn's
         /// first section has, so it stays one section, folded or open as it was, once the page holding the start
-        /// comes in.
+        /// comes in. A page that starts at `turnStarted` has left out the user message before it, so it is cut too.
         mutating func startCutTurn(_ turn: String, at event: AgentTimelineEvent) {
-            switch event {
-            case .userMessage, .turnStarted: return
-            default: break
-            }
+            if case .userMessage = event { return }
             guard headers[turn] == nil else { return }
             headers[turn] = Header(startedAt: ProjectRow.parseDate(event.timestamp), duration: nil, segment: 0)
             items.append(.header(turn: turn, segment: 0))
