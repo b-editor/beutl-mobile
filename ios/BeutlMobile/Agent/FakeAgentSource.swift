@@ -18,6 +18,7 @@ actor FakeAgentSource: AgentSource {
         case respond(requestId: String, decision: RemotePermissionDecision)
         case answer(requestId: String, answers: [String: [String]])
         case cancel(threadId: String)
+        case respondSurface(threadId: String, answer: AgentSurfaceAnswer)
     }
 
     private var projects: [String: RemoteProject]
@@ -50,6 +51,9 @@ actor FakeAgentSource: AgentSource {
     private var heldActions: [CheckedContinuation<Void, Never>] = []
     private var createdThreads = 0
     private var startedTurns = 0
+    /// Tool calls whose completion entry a history page or subscription delivers cut, as the desktop cuts large ones.
+    private var cutToolCalls: Set<String> = []
+    private var nextToolOutputError: (any Error)?
 
     init(projects: [RemoteProject] = [], threads: [String: [Thread]] = [:],
          providers: RemoteAgentProviders = FakeAgentSource.sampleProviders, historyDelay: Duration = .zero,
@@ -113,7 +117,7 @@ actor FakeAgentSource: AgentSource {
         let before = min(max(before ?? events.count, 0), events.count)
         let (entries, start) = Self.page(events, before: before, maxTurns: min(max(maxTurns ?? 10, 1), 50),
                                          maxEvents: maxPageEvents)
-        return RemoteThreadHistory(events: entries, start: start, hasMore: start > 0)
+        return RemoteThreadHistory(events: cutEntries(entries), start: start, hasMore: start > 0)
     }
 
     func subscribe(projectId: String, threadId: String) async -> AsyncStream<AgentThreadUpdate> {
@@ -129,6 +133,10 @@ actor FakeAgentSource: AgentSource {
     }
 
     func toolOutput(projectId: String, threadId: String, toolCallId: String) async throws -> RemoteToolOutput {
+        if let error = nextToolOutputError {
+            nextToolOutputError = nil
+            throw error
+        }
         let events = thread(projectId, threadId)?.events ?? []
         var input: JSONValue?
         var outputs: [RemoteToolOutputPart] = []
@@ -226,6 +234,34 @@ actor FakeAgentSource: AgentSource {
              projectId: projectId, threadId: threadId)
     }
 
+    /// Records a card response as the desktop does: an optional prompt starts a turn, then the state event reaches
+    /// the subscribers so the card shows the choice or answers.
+    func respondSurface(projectId: String, threadId: String, answer: AgentSurfaceAnswer) async throws {
+        try await takeAction()
+        actions.append(.respondSurface(threadId: threadId, answer: answer))
+        guard let thread = thread(projectId, threadId) else { throw Self.noThread }
+
+        let isState = answer.optionId != nil || answer.formSkipped == true || answer.formValues != nil
+        if !isState, answer.prompt == nil, answer.navigateUri == nil { throw Self.invalidSurfaceAnswer }
+        if answer.prompt != nil, answer.navigateUri != nil { throw Self.invalidSurfaceAnswer }
+
+        if let prompt = answer.prompt, !prompt.isEmpty, !thread.isRunning {
+            startedTurns += 1
+            let turn = FakeTurn(threadId: threadId, turnId: "sent-\(startedTurns)", at: .now)
+            turn.user(prompt)
+            send(turn.events, projectId: projectId, threadId: threadId)
+        }
+        if isState {
+            let event = AgentUiSurfaceStateChanged(
+                surfaceTurnId: answer.surfaceTurnId, toolCallId: answer.toolCallId, surfaceId: answer.surfaceId,
+                selectedOptionId: answer.optionId,
+                formValues: answer.formSkipped == true ? nil : answer.formValues,
+                formSkipped: answer.formSkipped, threadId: threadId, turnId: nil,
+                timestamp: Date.now.formatted(.iso8601))
+            send([.uiSurfaceStateChanged(event)], projectId: projectId, threadId: threadId)
+        }
+    }
+
     // MARK: Driving the fake
 
     /// Stores events as the desktop would and sends them to the thread's subscribers.
@@ -280,6 +316,33 @@ actor FakeAgentSource: AgentSource {
     func setHistoryError(_ error: (any Error)?) {
         historyError = error
         historyFailuresLeft = nil
+    }
+
+    /// Leaves the given tool calls' outputs out of history pages and subscriptions, with `isCut` set, as the desktop
+    /// cuts a large tool output; `threads/toolOutput` still returns the whole call.
+    func setCutToolCalls(_ ids: Set<String>) {
+        cutToolCalls = ids
+    }
+
+    /// The next `threads/toolOutput` call throws `error`.
+    func failNextToolOutput(_ error: any Error) {
+        nextToolOutputError = error
+    }
+
+    private func cutEntries(_ entries: [RemoteTimelineEntry]) -> [RemoteTimelineEntry] {
+        guard !cutToolCalls.isEmpty else { return entries }
+        return entries.map { entry in
+            if case .toolCallCompleted(let completed) = entry.event,
+               cutToolCalls.contains(completed.toolCallId) {
+                return RemoteTimelineEntry(
+                    event: .toolCallCompleted(AgentToolCallCompleted(
+                        toolCallId: completed.toolCallId, status: completed.status, outputs: nil,
+                        parentToolCallId: completed.parentToolCallId, threadId: completed.threadId,
+                        turnId: completed.turnId, timestamp: completed.timestamp)),
+                    isCut: true)
+            }
+            return entry
+        }
     }
 
     /// The next `count` history requests throw `error`; the ones after them succeed.
@@ -361,6 +424,8 @@ actor FakeAgentSource: AgentSource {
     static let alreadyAnswered = RemoteRPCError(
         code: AgentActionError.alreadyAnswered, message: "The request waits for no answer.")
     private static let noThread = RemoteRPCError(code: -32016, message: "The thread is not in the project.")
+    private static let invalidSurfaceAnswer = RemoteRPCError(
+        code: RemoteErrorCodes.invalidParams, message: "The card response is empty.")
 
     // MARK: Internals
 
@@ -380,7 +445,8 @@ actor FakeAgentSource: AgentSource {
         let latest = groups.last.map { Array(thread.events[$0.start..<$0.end]) } ?? []
         let turnId = latest.lazy.compactMap(\.turnId).first
         continuation.yield(.events(RemoteThreadEvents(
-            threadId: threadId, events: latest.map { RemoteTimelineEntry(event: $0) }, replace: true, turnId: turnId)))
+            threadId: threadId, events: cutEntries(latest.map { RemoteTimelineEntry(event: $0) }),
+            replace: true, turnId: turnId)))
         continuation.yield(.subscribed(RemoteThreadSubscribed(isRunning: thread.isRunning, turnId: turnId)))
     }
 

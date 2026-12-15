@@ -280,6 +280,7 @@ struct AgentProjectView: View {
             AgentThreadView(
                 model: model.threadModel(for: id), threadModelName: model.thread(id)?.model,
                 threadProviderId: model.thread(id)?.provider)
+                .environment(\.agentFrameRate, projectFrameRate)
                 .id(id)
         case .newThread:
             if let draft = model.newThread {
@@ -292,6 +293,12 @@ struct AgentProjectView: View {
         case nil:
             Color.clear
         }
+    }
+
+    private var projectFrameRate: PreviewFrameRate {
+        let scenes = model.opened?.scenes ?? []
+        let scene = scenes.first { $0.path == model.opened?.previewScene } ?? scenes.first
+        return PreviewFrameRate(scene?.frameRate ?? "30/1")
     }
 
     private var title: String {

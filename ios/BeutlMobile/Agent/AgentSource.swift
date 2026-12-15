@@ -55,6 +55,22 @@ protocol AgentSource: Sendable {
 
     /// `threads/cancelTurn`: stops the running turn, as the Agent tab's Stop button does.
     func cancelTurn(projectId: String, threadId: String) async throws
+
+    /// `threads/respondSurface`: records a choice or form result on a Generative UI card, with its optional prompt or
+    /// safe `beutl://` link (`threads.surface`).
+    func respondSurface(projectId: String, threadId: String, answer: AgentSurfaceAnswer) async throws
+}
+
+/// A response to a Generative UI card: what to record (an option or a form result) and what the card's action runs.
+struct AgentSurfaceAnswer: Equatable, Sendable {
+    var toolCallId: String
+    var surfaceId: String
+    var surfaceTurnId: String?
+    var optionId: String?
+    var formValues: JSONValue?
+    var formSkipped: Bool?
+    var prompt: String?
+    var navigateUri: String?
 }
 
 /// What a thread subscription delivers, in order.
@@ -119,6 +135,10 @@ struct EmptyAgentSource: AgentSource {
     }
 
     func cancelTurn(projectId: String, threadId: String) async throws { throw RemoteNotConnectedError() }
+
+    func respondSurface(projectId: String, threadId: String, answer: AgentSurfaceAnswer) async throws {
+        throw RemoteNotConnectedError()
+    }
 }
 
 /// The desktop's word on an action the phone took in a thread (`threads.write`), as the screen shows it.

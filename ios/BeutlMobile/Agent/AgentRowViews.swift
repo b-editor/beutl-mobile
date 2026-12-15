@@ -35,6 +35,8 @@ struct AgentRowView: View {
             WorkSectionRow(section: section, model: model, expanded: $expanded).padding(.bottom, 4)
         case .divider(let divider):
             DividerRow(divider: divider).padding(.bottom, 12)
+        case .surface(let card):
+            AgentSurfaceCardView(card: card, model: model).padding(.bottom, 12)
         }
     }
 }

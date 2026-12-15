@@ -55,6 +55,8 @@ struct AgentThreadModelTests {
             case .divider(let divider): "divider:\(divider.text)"
             case .work(let section):
                 "\(section.isRunning ? "working" : "worked")[\(section.entries.map(Self.text).joined(separator: ", "))]"
+            case .surface(let card):
+                "surface:\(card.surface?.title ?? card.surfaceId ?? card.toolCallId)"
             }
         }
     }
@@ -653,7 +655,9 @@ struct AgentProjectModelTests {
         await model.open()
         #expect(model.loadState == .loaded)
         #expect(model.threads.map(\.id) == [
-            FakeAgentSource.introThread, FakeAgentSource.gradeThread, FakeAgentSource.musicThread,
+            FakeAgentSource.introThread, FakeAgentSource.reviewThread, FakeAgentSource.compareThread,
+            FakeAgentSource.styleThread, FakeAgentSource.formThread, FakeAgentSource.gradeThread,
+            FakeAgentSource.musicThread,
         ])
         #expect(AgentThreadRow(thread: model.threads[0]).providerLine == "Claude Code · claude-opus-5-5")
         let opens = await source.openCount

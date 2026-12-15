@@ -42,6 +42,15 @@ final class AgentThreadModel {
     private(set) var queuedMessages = 0
     /// Why the last action failed, such as a project the desktop has not loaded or a busy thread, until dismissed.
     var actionError: String?
+    /// Generative UI cards whose cut `present_ui` output the phone fetched, by card state key.
+    @ObservationIgnored private var surfaceFetches: [String: AgentSurfaceFetchResult] = [:]
+    /// Card keys whose cut output fetch failed or is still under way, so the timeline can show a retry or loading row.
+    @ObservationIgnored private var surfaceFetchErrors: Set<String> = []
+    @ObservationIgnored private var loadingSurfaces: Set<String> = []
+    /// Choices and form results this phone sent, shown before their state events arrive.
+    @ObservationIgnored private var localSurfaceStates: [String: AgentSurfaceLocalState] = [:]
+    /// Cards with a response on its way to the desktop.
+    private(set) var respondingSurfaceKeys: Set<String> = []
 
     /// Turns the subscription replaced or added to since it (last) started: newer than any page of history.
     @ObservationIgnored private var live: Set<String> = []
@@ -110,6 +119,9 @@ final class AgentThreadModel {
                     isRunning = true
                     queuedMessages = max(queuedMessages - 1, 0)
                 case .turnCompleted, .turnFailed, .turnCancelled: isRunning = false
+                case .uiSurfaceStateChanged(let state):
+                    localSurfaceStates[AgentSurfaceCard.key(
+                        turnId: state.surfaceTurnId, toolCallId: state.toolCallId)] = nil
                 default: break
                 }
             }
@@ -178,6 +190,44 @@ final class AgentThreadModel {
         return output
     }
 
+    /// Fetches a cut `present_ui` output so its card can be drawn. The card row shows a loading placeholder while
+    /// this runs and a retry when it fails.
+    func loadSurface(_ card: AgentSurfaceCard) async {
+        let key = card.stateKey
+        guard surfaceFetches[key] == nil, !loadingSurfaces.contains(key) else { return }
+        loadingSurfaces.insert(key)
+        surfaceFetchErrors.remove(key)
+        defer { loadingSurfaces.remove(key) }
+        do {
+            let output = try await source.toolOutput(
+                projectId: projectId, threadId: threadId, toolCallId: card.toolCallId)
+            let (surface, hasPayload) = AgentUiSurface.decodeToolOutput(output)
+            if let surface {
+                surfaceFetches[key] = .surface(surface)
+            } else if hasPayload {
+                surfaceFetches[key] = .unavailable
+            } else {
+                surfaceFetches[key] = .noPayload
+            }
+            refresh()
+        } catch is CancellationError {
+        } catch {
+            surfaceFetchErrors.insert(key)
+            refresh()
+        }
+    }
+
+    func retrySurface(_ card: AgentSurfaceCard) async {
+        let key = card.stateKey
+        surfaceFetchErrors.remove(key)
+        refresh()
+        await loadSurface(card)
+    }
+
+    func isResponding(to card: AgentSurfaceCard) -> Bool {
+        respondingSurfaceKeys.contains(card.stateKey)
+    }
+
     // MARK: Acting (`threads.write`)
 
     /// Sends the draft. The draft is kept when the desktop refuses it, so nothing typed is lost. Returns whether the
@@ -225,6 +275,87 @@ final class AgentThreadModel {
         await respond(to: request.requestId) {
             try await self.source.answerQuestion(
                 projectId: self.projectId, threadId: self.threadId, requestId: request.requestId, answers: answers)
+        }
+    }
+
+    // MARK: Generative UI cards (`threads.surface`)
+
+    /// Applies an option of an `optionGallery` card: runs its action (sending its prompt or opening its link) and
+    /// records the choice in one call. Without its own action, the option sends its title and id to the agent.
+    @discardableResult
+    func applySurfaceOption(_ card: AgentSurfaceCard, option: AgentUiOption, surfaceTitle: String) async -> Bool {
+        switch option.action {
+        case .sendPrompt(_, let prompt, _):
+            return await performSurfaceResponse(card, optionId: option.id, prompt: prompt)
+        case .navigate(_, let uri, _):
+            return await performSurfaceResponse(card, optionId: option.id, navigateUri: uri)
+        case .copy:
+            return await performSurfaceResponse(card, optionId: option.id)
+        case nil:
+            return await performSurfaceResponse(
+                card, optionId: option.id,
+                prompt: AgentUiFormAnswers.optionPrompt(option: option, surfaceTitle: surfaceTitle))
+        }
+    }
+
+    /// Submits a form card: records the answers and sends the agent its summary and JSON block.
+    @discardableResult
+    func submitSurfaceForm(_ card: AgentSurfaceCard, values: [String: JSONValue], prompt: String) async -> Bool {
+        await performSurfaceResponse(
+            card, formValues: .object(values), formSkipped: nil, prompt: prompt)
+    }
+
+    /// Skips a form card: records that it was skipped and sends the agent the short note.
+    @discardableResult
+    func skipSurfaceForm(_ card: AgentSurfaceCard, prompt: String) async -> Bool {
+        await performSurfaceResponse(card, formSkipped: true, prompt: prompt)
+    }
+
+    /// Runs a card's or list row's action: sends its prompt to the agent or opens its link on the desktop, without
+    /// changing the card's state. Copy actions are handled on the phone itself.
+    @discardableResult
+    func runSurfaceAction(_ card: AgentSurfaceCard, action: AgentUiAction) async -> Bool {
+        switch action {
+        case .sendPrompt(_, let prompt, _):
+            return await performSurfaceResponse(card, prompt: prompt)
+        case .navigate(_, let uri, _):
+            return await performSurfaceResponse(card, navigateUri: uri)
+        case .copy:
+            return false
+        }
+    }
+
+    private func performSurfaceResponse(
+        _ card: AgentSurfaceCard, optionId: String? = nil, formValues: JSONValue? = nil,
+        formSkipped: Bool? = nil, prompt: String? = nil, navigateUri: String? = nil
+    ) async -> Bool {
+        guard let surfaceId = card.surface?.surfaceId ?? card.surfaceId, !respondingSurfaceKeys.contains(card.stateKey)
+        else { return false }
+        let hasState = optionId != nil || formValues != nil || formSkipped == true
+        let answer = AgentSurfaceAnswer(
+            toolCallId: card.toolCallId, surfaceId: surfaceId, surfaceTurnId: card.turnId, optionId: optionId,
+            formValues: formSkipped == true ? nil : formValues, formSkipped: formSkipped, prompt: prompt,
+            navigateUri: navigateUri)
+        respondingSurfaceKeys.insert(card.stateKey)
+        defer { respondingSurfaceKeys.remove(card.stateKey) }
+        do {
+            try await source.respondSurface(projectId: projectId, threadId: threadId, answer: answer)
+            actionError = nil
+            if hasState {
+                var state = localSurfaceStates[card.stateKey] ?? AgentSurfaceLocalState()
+                if let optionId { state.choose(optionId) }
+                if state.formResult == nil, formSkipped == true || formValues != nil {
+                    let skipped = formSkipped == true
+                    state.formResult = AgentUiFormResult(
+                        isSkipped: skipped, values: skipped ? nil : formValues)
+                }
+                localSurfaceStates[card.stateKey] = state
+                refresh()
+            }
+            return true
+        } catch {
+            actionError = AgentActionError.message(error)
+            return false
         }
     }
 
@@ -314,7 +445,9 @@ final class AgentThreadModel {
     }
 
     private func refresh() {
-        timeline = AgentTimeline.build(transcript.turns, isRunning: isRunning)
+        timeline = AgentTimeline.build(
+            transcript.turns, isRunning: isRunning, surfaceCache: surfaceFetches,
+            surfaceErrors: surfaceFetchErrors, localStates: localSurfaceStates)
         // Forget answers whose requests the timeline no longer holds.
         let waiting = Set(timeline.pendingPermissions.map(\.requestId) + [timeline.pendingQuestion?.requestId].compactMap(\.self))
         answeredRequestIds.formIntersection(waiting)
