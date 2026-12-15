@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// The `playback` and `preview` methods (b-editor/beutl `docs/remote-control/README.md`, "Playback").
 enum RemotePlaybackMethods {
@@ -106,6 +107,9 @@ enum PreviewEvent: Sendable, Equatable {
 protocol PreviewPeer: AnyObject {
     /// Local ICE candidates and state changes, until ``close()``.
     var events: AsyncStream<PreviewPeerEvent> { get }
+    /// Pictures from the stream, for the agent screen's backdrop and the shared swipe picture. A few frames a
+    /// second are enough; the preview draws the video track itself.
+    var frames: AsyncStream<UIImage> { get }
     /// What the screen draws.
     var picture: PreviewPicture { get }
     /// Creates the offer and sets it as the local description: receive-only video and audio, and the negotiated
@@ -184,6 +188,7 @@ struct EmptyPreviewSource: PreviewSource {
 @MainActor
 final class NoPreviewPeer: PreviewPeer {
     let events = AsyncStream<PreviewPeerEvent> { $0.finish() }
+    let frames = AsyncStream<UIImage> { $0.finish() }
     var picture: PreviewPicture { .none }
     func makeOffer() async throws -> String { throw RemoteNotConnectedError() }
     func setAnswer(_ sdp: String) async throws {}

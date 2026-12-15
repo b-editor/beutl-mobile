@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 /// The state behind the preview screen: the phone's playback of a project on the desktop and the WebRTC stream that
 /// shows it.
@@ -11,7 +12,9 @@ import Observation
 /// tagged with that ID; signals for an older attempt are dropped. A failed stream is offered again after a delay.
 ///
 /// While it runs it also watches the played scene's timeline (`timeline/subscribe`), follows scene switches by
-/// subscribing again with the new scene, and unsubscribes when it stops.
+/// subscribing again with the new scene, and unsubscribes when it stops. The stream stays open while the project is
+/// open: the agent screen shows its frames as the blurred backdrop, and ``setQuality(_:)`` asks for the desktop's
+/// lower-rate `background` stream there and `full` on the preview.
 @MainActor
 @Observable
 final class PreviewModel {
@@ -39,6 +42,9 @@ final class PreviewModel {
     private(set) var stream: StreamState = .idle
     /// What the stream draws.
     private(set) var picture: PreviewPicture = .none
+    /// The stream's latest frame, for the agent screen's blurred backdrop and the shared swipe picture. Kept while
+    /// the stream runs; nil before the first frame and after it stops.
+    private(set) var liveFrame: UIImage?
     /// Why the last playback action failed, until the next one.
     private(set) var actionError: String?
     /// The position the scrubber is dragged to, while it is.
@@ -55,6 +61,7 @@ final class PreviewModel {
     @ObservationIgnored private let makeConnectionId: @MainActor () -> String
     @ObservationIgnored private var peer: (any PreviewPeer)?
     @ObservationIgnored private var peerTask: Task<Void, Never>?
+    @ObservationIgnored private var frameTask: Task<Void, Never>?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     /// The Try Again button's attempt.
     @ObservationIgnored private var tryAgainTask: Task<Void, Never>?
@@ -71,13 +78,21 @@ final class PreviewModel {
     @ObservationIgnored private var pendingSeek: Double?
     @ObservationIgnored private var isSeeking = false
     @ObservationIgnored private var isRunning = false
+    /// Runs started while an earlier one was still closing wait here for it to finish.
+    @ObservationIgnored private var runWaiters: [CheckedContinuation<Void, Never>] = []
     /// The scene `timeline/subscribe` last asked for; nil while there is no subscription.
     @ObservationIgnored private var timelineScene: String?
     /// The desktop has no `timeline` methods: never ask again.
     @ObservationIgnored private var timelineUnsupported = false
+    /// The stream quality the screens ask for, and the last one the desktop took.
+    private(set) var requestedQuality: RemotePreviewQuality
+    @ObservationIgnored private var sentQuality: RemotePreviewQuality?
+    @ObservationIgnored private var isSendingQuality = false
+    @ObservationIgnored private var qualityChangedWhileSending = false
 
     init(
         projectId: String, source: any PreviewSource, iceServers: [RemoteIceServer] = PreviewIceServers.standard,
+        quality: RemotePreviewQuality = .full,
         retryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(10)],
         clock: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         makeConnectionId: @escaping @MainActor () -> String = { UUID().uuidString.lowercased() }
@@ -85,6 +100,7 @@ final class PreviewModel {
         self.projectId = projectId
         self.source = source
         self.iceServers = iceServers
+        self.requestedQuality = quality
         self.retryDelays = retryDelays
         self.clock = clock
         self.makeConnectionId = makeConnectionId
@@ -123,10 +139,22 @@ final class PreviewModel {
     // MARK: Running
 
     /// Fetches the playback, opens the stream and follows the desktop until the task is cancelled, then closes the
-    /// stream.
+    /// stream. A call made while an earlier run is still closing waits for it and then starts again.
     func run() async {
-        guard !isRunning else { return }
+        if isRunning {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                runWaiters.append(continuation)
+            }
+        }
+        guard !Task.isCancelled else { return }
         isRunning = true
+        failures = 0
+        defer {
+            isRunning = false
+            let waiters = runWaiters
+            runWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
         let events = await source.events(projectId: projectId)
         await load()
         if playback != nil { await startStream() }
@@ -134,18 +162,22 @@ final class PreviewModel {
         for await event in events {
             await handle(event)
         }
-        isRunning = false
         tryAgainTask?.cancel()
         tryAgainTask = nil
         seekTask?.cancel()
         pendingSeek = nil
+        retryTask?.cancel()
+        retryTask = nil
         // The task is cancelled: leave, outside the cancelled task so the requests go out.
         let hadStream = connectionId != nil
         let hadTimeline = timelineScene != nil
         closePeer()
         connectionId = nil
         stream = .idle
+        liveFrame = nil
         timelineScene = nil
+        offerAccepted = false
+        sentQuality = nil
         if hadStream || hadTimeline {
             let source = source, projectId = projectId
             Task.detached {
@@ -190,6 +222,38 @@ final class PreviewModel {
     func tryAgain() {
         tryAgainTask?.cancel()
         tryAgainTask = Task { await retry() }
+    }
+
+    // MARK: Quality
+
+    /// Asks the desktop for the stream quality the screen needs: `background` while the stream is only the agent
+    /// screen's blurred backdrop and the swipe's shared picture, `full` while the preview shows it. Remembered
+    /// while there is no stream yet, and sent again after every new offer.
+    func setQuality(_ mode: RemotePreviewQuality) async {
+        requestedQuality = mode
+        await sendQualityIfNeeded()
+    }
+
+    private func sendQualityIfNeeded() async {
+        guard isRunning, offerAccepted else { return }
+        if isSendingQuality {
+            qualityChangedWhileSending = true
+            return
+        }
+        isSendingQuality = true
+        defer { isSendingQuality = false }
+        repeat {
+            qualityChangedWhileSending = false
+            let mode = requestedQuality
+            guard sentQuality != mode else { continue }
+            do {
+                try await source.setQuality(projectId: projectId, mode: mode)
+                sentQuality = mode
+            } catch {
+                // An older desktop without the method keeps the stream it has; do not ask again for this mode.
+                sentQuality = mode
+            }
+        } while qualityChangedWhileSending && offerAccepted && sentQuality != requestedQuality
     }
 
     // MARK: Actions
@@ -391,6 +455,7 @@ final class PreviewModel {
         let id = makeConnectionId()
         connectionId = id
         offerAccepted = false
+        sentQuality = nil
         hasAnswer = false
         localCandidates = []
         remoteCandidates = []
@@ -405,6 +470,13 @@ final class PreviewModel {
                 await self.handle(event)
             }
         }
+        let frames = peer.frames
+        frameTask = Task { [weak self] in
+            for await image in frames {
+                guard let self, self.connectionId == id else { return }
+                self.liveFrame = image
+            }
+        }
         do {
             let sdp = try await peer.makeOffer()
             guard connectionId == id else { return }
@@ -415,8 +487,7 @@ final class PreviewModel {
             let waiting = localCandidates
             localCandidates = []
             for candidate in waiting { await send(candidate, connectionId: id) }
-            // Another screen may have asked for the blurred backdrop's quality.
-            try? await source.setQuality(projectId: projectId, mode: .full)
+            await sendQualityIfNeeded()
         } catch is CancellationError {
         } catch {
             guard connectionId == id else { return }
@@ -473,6 +544,8 @@ final class PreviewModel {
     private func closePeer() {
         peerTask?.cancel()
         peerTask = nil
+        frameTask?.cancel()
+        frameTask = nil
         peer?.close()
         peer = nil
         picture = .none

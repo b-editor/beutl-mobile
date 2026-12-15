@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import BeutlMobile
 
 /// A phone's end of a stream that the test drives: it records what the model gives it and emits what the test says.
@@ -8,6 +9,8 @@ final class TestPeer: PreviewPeer {
     let number: Int
     let events: AsyncStream<PreviewPeerEvent>
     private let continuation: AsyncStream<PreviewPeerEvent>.Continuation
+    let frames: AsyncStream<UIImage>
+    private let frameContinuation: AsyncStream<UIImage>.Continuation
     var picture: PreviewPicture { .none }
     private(set) var answers: [String] = []
     private(set) var candidates: [PreviewCandidate] = []
@@ -16,6 +19,7 @@ final class TestPeer: PreviewPeer {
     init(number: Int) {
         self.number = number
         (events, continuation) = AsyncStream.makeStream(of: PreviewPeerEvent.self)
+        (frames, frameContinuation) = AsyncStream.makeStream(of: UIImage.self)
     }
 
     func makeOffer() async throws -> String { "offer-\(number)" }
@@ -27,9 +31,12 @@ final class TestPeer: PreviewPeer {
     func close() {
         isClosed = true
         continuation.finish()
+        frameContinuation.finish()
     }
 
     func emit(_ event: PreviewPeerEvent) { continuation.yield(event) }
+
+    func emit(frame: UIImage) { frameContinuation.yield(frame) }
 }
 
 /// The peers a ``StubPreviewSource`` made, in order.
@@ -235,15 +242,23 @@ struct PreviewModelTests {
     final class Clock { var now: TimeInterval = 100 }
     let clock = Clock()
 
-    private func makeModel(retryDelays: [Duration] = [.milliseconds(1)]) -> PreviewModel {
+    private func makeModel(
+        quality: RemotePreviewQuality = .full, retryDelays: [Duration] = [.milliseconds(1)]
+    ) -> PreviewModel {
         var count = 0
         let clock = clock
         return PreviewModel(
-            projectId: "p", source: source, retryDelays: retryDelays, clock: { clock.now },
+            projectId: "p", source: source, quality: quality, retryDelays: retryDelays, clock: { clock.now },
             makeConnectionId: {
                 count += 1
                 return "c\(count)"
             })
+    }
+
+    private func qualities() async -> [RemotePreviewQuality] {
+        await source.calls.compactMap {
+            if case .setQuality(let quality) = $0 { quality } else { nil }
+        }
     }
 
     private func waitUntil(_ what: String = "condition", _ condition: @MainActor () async -> Bool) async throws {
@@ -356,6 +371,84 @@ struct PreviewModelTests {
         source.peers.last?.emit(.state(.failed))
         try await waitUntil("the second retry's offer") { await source.offers.count == 3 }
         #expect(await source.offers.map(\.connectionId) == ["c1", "c2", "c3"])
+    }
+
+    @Test func aNewOfferAsksAgainForTheQualityTheScreenNeeds() async throws {
+        let model = makeModel(quality: .background)
+        let task = try await start(model)
+        defer { task.cancel() }
+        try await waitUntil("background quality") { await self.qualities() == [.background] }
+
+        // The preview was shown while the stream ran.
+        await model.setQuality(.full)
+        try await waitUntil("full quality") { await self.qualities() == [.background, .full] }
+
+        // A reconnect is a new desktop-side stream: it is asked again for what is shown now.
+        source.peers.last?.emit(.state(.failed))
+        try await waitUntil("a new offer") { await source.offers.count == 2 }
+        try await waitUntil("the quality after the new offer") {
+            await self.qualities().count == 3
+        }
+        #expect(await self.qualities() == [.background, .full, .full])
+    }
+
+    @Test func sendsTheQualityThatWasAskedForWhileTheOfferWasOutAndSkipsRepeats() async throws {
+        await source.hold(RemotePlaybackMethods.offer)
+        let model = makeModel(quality: .background)
+        let task = Task { await model.run() }
+        defer { task.cancel() }
+        try await waitUntil("the offer") { await source.offers.count == 1 }
+
+        // The screen commits to the preview before the desktop takes the offer: only the latest quality goes out.
+        await model.setQuality(.full)
+        await source.release(RemotePlaybackMethods.offer)
+        try await waitUntil("full quality") { await self.qualities() == [.full] }
+        #expect(await self.qualities() == [.full])
+
+        await model.setQuality(.background)
+        try await waitUntil("background quality") { await self.qualities() == [.full, .background] }
+        await model.setQuality(.background)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await self.qualities() == [.full, .background])
+
+        await model.setQuality(.full)
+        try await waitUntil("full quality again") { await self.qualities() == [.full, .background, .full] }
+        #expect(model.requestedQuality == .full)
+    }
+
+    @Test func showsThePeersFramesAsTheBackdropAndDropsThemWhenStopped() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        let peer = try #require(source.peers.last)
+        let frame = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { context in
+            UIColor.systemBlue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        }
+        #expect(model.liveFrame == nil)
+
+        peer.emit(frame: frame)
+        try await waitUntil("the live frame") { model.liveFrame != nil }
+        #expect(model.liveFrame === frame)
+
+        task.cancel()
+        await task.value
+        #expect(model.liveFrame == nil)
+    }
+
+    @Test func runsAgainAfterStopping() async throws {
+        let model = makeModel()
+        let first = try await start(model)
+        first.cancel()
+        await first.value
+        try await waitUntil("the close") { await source.calls.last == .close }
+        #expect(model.stream == .idle)
+
+        let second = Task { await model.run() }
+        defer { second.cancel() }
+        try await waitUntil("the new offer") { await source.offers.count == 2 }
+        try await waitUntil("live again") { model.stream == .connecting || model.stream == .live }
+        #expect(await source.offers.map(\.connectionId) == ["c1", "c2"])
+        #expect(model.liveFrame == nil)
     }
 
     @Test func tryAgainStopsWhenThePreviewClosesBeforeTheStateArrives() async throws {

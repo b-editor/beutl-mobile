@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The project's preview: the picture the desktop streams, with the playback controls under it, then the timeline
-/// overview filling the space down to `composer`, the agent's composer. Runs the model while it is active; leaving it
-/// closes the stream.
+/// overview filling the space down to `composer`, the agent's composer. The project screen runs the model; it stays
+/// running on the agent screen too (for the shared backdrop) and stops when the project closes or the app goes to the
+/// background.
 ///
 /// With the keyboard up, the composer rises with it and the timeline gives up its room; the player keeps its size.
 ///
@@ -73,9 +74,6 @@ struct PreviewView<Composer: View>: View {
         .padding(.top, 6)
         .frame(maxWidth: 1000)
         .frame(maxWidth: .infinity)
-        .task(id: isActive) {
-            if isActive { await model.run() }
-        }
         .fullScreenCover(isPresented: $isFullScreen) {
             PreviewFullScreenView(model: model)
         }
