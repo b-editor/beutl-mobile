@@ -9,7 +9,7 @@ struct RemoteControlClientTests {
     let relay = FakeRelay()
     let identity = RemoteIdentity.generate()
 
-    private func makeClient(requestTimeout: Duration = .seconds(300)) -> RemoteControlClient {
+    private func makeClient(deadlines: DeadlineController? = nil) -> RemoteControlClient {
         var configuration = RemoteRelayConfiguration.bearer(
             baseURL: URL(string: "https://beutl.test")!, deviceName: "Yuto's iPhone", appVersion: "0.1.0",
             accessToken: { "token" })
@@ -18,7 +18,9 @@ struct RemoteControlClientTests {
             key: identity.publicKey, configuration: configuration, socketFactory: relay.factory,
             sleep: { try await Task.sleep(for: $0) })
         var options = RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: "0.1.0"))
-        options.session.requestTimeout = requestTimeout
+        options.handshakeTimeout = .seconds(300)
+        options.session.requestTimeout = .seconds(300)
+        if let deadlines { options.session.deadlineSleep = deadlines.sleep }
         return RemoteControlClient(
             identity: identity, relay: relayClient, options: options,
             approvalRetry: .milliseconds(20), backoff: [.milliseconds(10)])
@@ -240,8 +242,9 @@ struct RemoteControlClientTests {
         await stop(client)
     }
 
-    @Test func aSilentDesktopTimesOutTheProjectList() async throws {
-        let client = makeClient(requestTimeout: .milliseconds(150))
+    @Test func aSilentDesktopTimesOutTheProjectListSoItCanBeRetried() async throws {
+        let deadlines = DeadlineController()
+        let client = makeClient(deadlines: deadlines)
         client.setActive(true)
         let host = await makeHost()
         _ = try await FakeDesktop.connect(to: relay, host: host)
@@ -252,9 +255,16 @@ struct RemoteControlClientTests {
         let first = Task { try await source.listProjects() }
         let request = try await next(host.received)
         #expect(request["method"] == "projects/list")
+        deadlines.fireNext()
         await #expect(throws: RemoteRequestTimeoutError(method: "projects/list")) { try await first.value }
         let cancel = try await next(host.received)
         #expect(cancel["method"] == "$/cancelRequest")
+
+        // The desktop answers the retry: the screen can list again.
+        let retry = Task { try await source.listProjects() }
+        let retryRequest = try await next(host.received)
+        await host.respond(to: retryRequest, result: Self.list(["a"]))
+        #expect(try await retry.value.map(\.id) == ["a"])
         await stop(client)
     }
 
@@ -271,7 +281,8 @@ struct RemoteControlClientTests {
     }
 
     @Test func aSilentDesktopDoesNotHoldADetachedProjectClose() async throws {
-        let client = makeClient(requestTimeout: .milliseconds(150))
+        let deadlines = DeadlineController()
+        let client = makeClient(deadlines: deadlines)
         client.setActive(true)
         let host = await makeHost()
         _ = try await FakeDesktop.connect(to: relay, host: host)
@@ -285,9 +296,77 @@ struct RemoteControlClientTests {
         let closing = Task { await source.closeProject(id: "p") }
         let request = try await next(host.received)
         #expect(request["method"] == "projects/close")
+        deadlines.fireNext()
         await closing.value
         let cancel = try await next(host.received)
         #expect(cancel["method"] == "$/cancelRequest")
+        await stop(client)
+    }
+
+    @Test func aTimedOutThreadSubscriptionSubscribesAgain() async throws {
+        let deadlines = DeadlineController()
+        let client = makeClient(deadlines: deadlines)
+        client.setActive(true)
+        let host = await makeHost(capabilities: ["projects", "threads"])
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let source = client.agentSource(forHost: fingerprint)
+        client.connect(toHost: fingerprint)
+        try await eventually("connected") {
+            await MainActor.run { client.controlState(forHost: fingerprint) == .connected }
+        }
+
+        let updates = await source.subscribe(projectId: "p", threadId: "th")
+        var iterator = updates.makeAsyncIterator()
+        let firstRequest = try await next(host.received)
+        #expect(firstRequest["method"] == "threads/subscribe")
+        deadlines.fireNext()
+        let cancel = try await next(host.received)
+        #expect(cancel["method"] == "$/cancelRequest")
+
+        // After the timeout the source subscribes again, so live updates still recover.
+        let retryRequest = try await next(host.received)
+        #expect(retryRequest["method"] == "threads/subscribe")
+        let subscribed = RemoteThreadSubscribed(isRunning: false, turnId: nil)
+        await host.respond(to: retryRequest, result: try JSONValue.encode(subscribed))
+        #expect(await iterator.next() == .subscribed(subscribed))
+        await stop(client)
+    }
+
+    @Test func aProjectListResyncTriesAgainAfterATimeout() async throws {
+        let deadlines = DeadlineController()
+        let client = makeClient(deadlines: deadlines)
+        client.setActive(true)
+        let host = await makeHost()
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let source = client.projectSource(forHost: fingerprint)
+        client.connect(toHost: fingerprint)
+        let changes = AsyncQueue<RemoteProjectsChanged>()
+        let stream = await source.changes()
+        let reader = Task { for await change in stream { changes.push(change) } }
+
+        let listing = Task { try await source.listProjects() }
+        let initial = try await next(host.received)
+        await host.respond(to: initial, result: Self.list(["a"]))
+        #expect(try await listing.value.map(\.id) == ["a"])
+
+        // A new session asks for a resync; its first answer is too late and the source asks again.
+        await host.set(forgetsSessions: true)
+        await host.drop()
+        let resync = try await next(host.received)
+        #expect(resync["method"] == "projects/list")
+        deadlines.fireNext()
+        let cancel = try await next(host.received)
+        #expect(cancel["method"] == "$/cancelRequest")
+        let retried = try await next(host.received)
+        #expect(retried["method"] == "projects/list")
+        await host.respond(to: retried, result: Self.list(["b"]))
+
+        let change = try await next(changes)
+        #expect(change.changed.map(\.id) == ["b"])
+        #expect(change.removed == ["a"])
+        reader.cancel()
         await stop(client)
     }
 

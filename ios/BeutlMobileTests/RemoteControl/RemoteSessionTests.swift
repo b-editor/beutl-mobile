@@ -8,13 +8,15 @@ struct RemoteSessionTests {
     let identity = RemoteIdentity.generate()
 
     private func makeClient(
-        capabilities: [String] = ["threads", "playback"], requestTimeout: Duration = .seconds(300)
+        capabilities: [String] = ["threads", "playback"], requestTimeout: Duration = .seconds(300),
+        deadlines: DeadlineController? = nil
     ) async -> RemoteClient {
         var options = RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: "1.0"), capabilities: capabilities)
         // No test here is about the timeouts, which are wall-clock time: long enough that a stalled runner cannot
         // reach them, so a stuck handshake or request fails on the suite's time limit instead.
         options.handshakeTimeout = .seconds(300)
         options.session.requestTimeout = requestTimeout
+        if let deadlines { options.session.deadlineSleep = deadlines.sleep }
         options.session.ackDelay = .milliseconds(20)
         return RemoteClient(identity: identity, host: await host.publicKey, options: options)
     }
@@ -151,10 +153,12 @@ struct RemoteSessionTests {
     }
 
     @Test func aRequestWithoutAnAnswerTimesOutAndIsCancelled() async throws {
-        let client = await makeClient()
+        let deadlines = DeadlineController()
+        let client = await makeClient(deadlines: deadlines)
         let session = try await connect(client).session
-        let pending = Task { try await session.request("render", timeout: .milliseconds(150)) }
+        let pending = Task { try await session.request("render") }
         let request = try await next(host.received)
+        deadlines.fireNext()
         await #expect(throws: RemoteRequestTimeoutError(method: "render")) { try await pending.value }
 
         // The desktop is told to stop it, as when the caller cancels.

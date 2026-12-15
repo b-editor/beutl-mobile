@@ -23,6 +23,8 @@ struct RemoteSessionOptions: Sendable {
     /// queued). When it passes, the request fails with `RemoteRequestTimeoutError` and is cancelled with
     /// `$/cancelRequest`.
     var requestTimeout: Duration = .seconds(30)
+    /// Waits for a request's deadline. Tests replace this to fire deadlines on demand; the default sleeps.
+    var deadlineSleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     var requestHandler: RemoteRequestHandler?
     /// Receives every notification as well as the session's own subscribers, from the first one on.
     var notificationSink: (@Sendable (RemoteNotification) -> Void)?
@@ -112,8 +114,9 @@ actor RemoteSession {
                 }
                 pending[id] = continuation
                 if let timeout {
+                    let deadlineSleep = options.deadlineSleep
                     requestTimeouts[id] = Task {
-                        do { try await Task.sleep(for: timeout) } catch { return }
+                        do { try await deadlineSleep(timeout) } catch { return }
                         await self.expireRequest(id, method: method)
                     }
                 }

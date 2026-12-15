@@ -1,8 +1,63 @@
 import Foundation
+import Synchronization
 @testable import BeutlMobile
 
 struct TimedOut: Error, CustomStringConvertible {
     let description: String
+}
+
+/// A request-deadline waiter for tests: deadlines fire only when the test calls ``fireNext(_:)``, so a slow CI
+/// simulator cannot make an answered request time out. Deadlines that are never fired sleep until their request is
+/// answered and cancels the task.
+final class DeadlineController: Sendable {
+    private struct State {
+        var immediate = 0
+        var pending: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
+    }
+
+    private let state = Mutex(State())
+
+    func fireNext(_ count: Int = 1) {
+        let resuming: [CheckedContinuation<Void, any Error>] = state.withLock { state in
+            let taken = min(count, state.pending.count)
+            let resuming = state.pending.prefix(taken).map(\.continuation)
+            state.pending.removeFirst(taken)
+            state.immediate += count - taken
+            return resuming
+        }
+        for continuation in resuming { continuation.resume() }
+    }
+
+    var sleep: @Sendable (Duration) async throws -> Void {
+        { [self] _ in
+            let id = UUID()
+            enum Outcome { case cancelled, immediate, wait }
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                    let outcome: Outcome = state.withLock { state in
+                        if Task.isCancelled { return .cancelled }
+                        if state.immediate > 0 {
+                            state.immediate -= 1
+                            return .immediate
+                        }
+                        state.pending.append((id, continuation))
+                        return .wait
+                    }
+                    switch outcome {
+                    case .cancelled: continuation.resume(throwing: CancellationError())
+                    case .immediate: continuation.resume()
+                    case .wait: break
+                    }
+                }
+            } onCancel: {
+                let removed: CheckedContinuation<Void, any Error>? = state.withLock { state in
+                    guard let index = state.pending.firstIndex(where: { $0.id == id }) else { return nil }
+                    return state.pending.remove(at: index).continuation
+                }
+                removed?.resume(throwing: CancellationError())
+            }
+        }
+    }
 }
 
 /// How many 5 ms polls the waits below make before they give up: about 5 s on an idle machine. They count polls
