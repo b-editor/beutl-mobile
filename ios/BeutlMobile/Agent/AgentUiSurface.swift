@@ -363,7 +363,9 @@ extension AgentUiSurface {
             else { throw AgentUiSurfaceError.invalid }
             let step = object["step"]?.jsonDouble
             if let step {
-                guard step.isFinite, step > 0, step <= max - min else { throw AgentUiSurfaceError.invalid }
+                guard step.isFinite, step > 0, step <= max - min, ((max - min) / step).isFinite else {
+                    throw AgentUiSurfaceError.invalid
+                }
             }
             let defaultValue = object["default"]?.jsonDouble
             if let defaultValue {
@@ -613,8 +615,14 @@ enum AgentUiFormAnswers {
         if parts.count == 4, let hours = Double(parts[0]), let minutes = Double(parts[1]),
            let seconds = Double(parts[2]), let frames = Double(parts[3])
         {
-            guard hours >= 0, minutes >= 0, seconds >= 0, frames >= 0 else { return nil }
-            return hours * 3600 + minutes * 60 + seconds + frames / max(frameRate.framesPerSecond, 1)
+            let fps = max(frameRate.framesPerSecond, 1)
+            guard hours >= 0, minutes >= 0, minutes < 60, seconds >= 0, seconds < 60,
+                  frames >= 0, frames.rounded() == frames, frames < Double(frameRate.timecodeBase)
+            else { return nil }
+            // Invert PreviewTimecode.format's frame field: it subtracts ceil(wholeSeconds * fps), not wholeSeconds * fps.
+            let wholeSeconds = hours * 3600 + minutes * 60 + seconds
+            let frameIndex = ceil(wholeSeconds * fps) + frames
+            return frameIndex.isFinite ? frameIndex / fps : nil
         }
         return nil
     }

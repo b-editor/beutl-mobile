@@ -1194,7 +1194,10 @@ private struct AgentSurfaceFormView: View {
         guard value.isFinite, min.isFinite, max.isFinite, min <= max else { return min.isFinite ? min : 0 }
         var snapped = Swift.min(Swift.max(value, min), max)
         if let step, step.isFinite, step > 0 {
-            snapped = min + ((snapped - min) / step).rounded() * step
+            let quotient = (snapped - min) / step
+            if quotient.isFinite {
+                snapped = min + quotient.rounded() * step
+            }
             snapped = Swift.min(Swift.max(snapped, min), max)
         }
         return snapped

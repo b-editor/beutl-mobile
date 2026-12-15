@@ -280,6 +280,11 @@ struct AgentUiSurfaceTests {
             #"{"surfaceId":"x","title":"X","version":1,"body":{"kind":"form","fields":[{"type":"duration","id":"d","label":"D","default":1e18}]}}"#))
         #expect(hugeDuration.surface == nil)
         #expect(hugeDuration.hasPayload)
+
+        let tinyStep = AgentUiSurface.decodeToolOutput(Self.envelope(
+            #"{"surfaceId":"x","title":"X","version":1,"body":{"kind":"form","fields":[{"type":"number","id":"n","label":"N","min":0,"max":1,"step":1e-320,"default":0.5}]}}"#))
+        #expect(tinyStep.surface == nil)
+        #expect(tinyStep.hasPayload)
     }
 
     // MARK: Timeline
@@ -490,6 +495,16 @@ struct AgentUiSurfaceTests {
         #expect(AgentUiFormAnswers.parseDuration("-1s", frameRate: rate) == nil)
         #expect(AgentUiFormAnswers.parseDuration("abc", frameRate: rate) == nil)
         #expect(AgentUiFormAnswers.parseDuration("", frameRate: rate) == nil)
+
+        // Fractional frame rates round-trip through the four-component timecode formatter and parser.
+        let ntsc = PreviewFrameRate("30000/1001")
+        let frame29 = 29 / ntsc.framesPerSecond
+        let text29 = PreviewTimecode.format(frame29, rate: ntsc, showsHours: true)
+        #expect(text29 == "00:00:00:29")
+        #expect(AgentUiFormAnswers.parseDuration(text29, frameRate: ntsc) == frame29)
+        let oneSecond = AgentUiFormAnswers.parseDuration("00:00:01:00", frameRate: ntsc)
+        #expect(oneSecond == 30 / ntsc.framesPerSecond)
+        #expect(PreviewTimecode.format(oneSecond ?? 0, rate: ntsc, showsHours: true) == "00:00:01:00")
 
         #expect(AgentUiFormAnswers.parseColor("#FF2563EB") == 0xFF25_63EB)
         #expect(AgentUiFormAnswers.parseColor("#2563EB") == 0xFF25_63EB)
