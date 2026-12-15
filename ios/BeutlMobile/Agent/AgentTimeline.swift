@@ -27,8 +27,11 @@ struct AgentTimeline: Equatable, Sendable {
     /// Builds the rows for `turns`. `isRunning` says whether the latest turn still runs (the subscription's word);
     /// a turn that ended without saying so is finished at its last event, its running tools stopped, as the desktop
     /// does when it restores a thread.
-    static func build(_ turns: [AgentTurn], isRunning: Bool) -> AgentTimeline {
-        var builder = Builder()
+    static func build(_ turns: [AgentTurn], isRunning: Bool,
+                      surfaceCache: [String: AgentSurfaceFetchResult] = [:],
+                      surfaceErrors: Set<String> = [],
+                      localStates: [String: AgentSurfaceLocalState] = [:]) -> AgentTimeline {
+        var builder = Builder(surfaceCache: surfaceCache, surfaceErrors: surfaceErrors, localStates: localStates)
         let latest = turns.last?.turnId
         for turn in turns {
             if let turnId = turn.turnId, let first = turn.events.first {
@@ -41,6 +44,7 @@ struct AgentTimeline: Equatable, Sendable {
                 builder.finishUnended(turn.turnId, at: last.event)
             }
         }
+        builder.applyLocalStates()
         return builder.timeline(isRunning: isRunning)
     }
 }
@@ -53,6 +57,8 @@ enum AgentRow: Identifiable, Equatable, Sendable {
     case reply(AgentReply)
     case work(AgentWorkSection)
     case divider(AgentDivider)
+    /// A promoted Generative UI card from a `present_ui` tool call; stays visible when the turn's work folds.
+    case surface(AgentSurfaceCard)
 
     var id: String {
         switch self {
@@ -60,6 +66,7 @@ enum AgentRow: Identifiable, Equatable, Sendable {
         case .reply(let row): row.id
         case .work(let row): row.id
         case .divider(let row): row.id
+        case .surface(let card): card.id
         }
     }
 
@@ -416,6 +423,12 @@ enum AgentToolName {
     static func display(_ name: String) -> String {
         name.hasPrefix(beutlPrefix) ? String(name.dropFirst(beutlPrefix.count)) : name
     }
+
+    /// Whether a tool call belongs to Beutl's own MCP server (a missing server name counts, as on the desktop).
+    static func isBeutlServer(_ serverName: String?) -> Bool {
+        guard let serverName, !serverName.isEmpty else { return true }
+        return serverName.caseInsensitiveCompare("beutl") == .orderedSame
+    }
 }
 
 /// Names of the agent providers the desktop runs.
@@ -444,6 +457,7 @@ extension AgentTimeline {
             case reasoning(String)
             case tool(String)
             case plan(String)
+            case surface(String)
             case resolution(AgentResolution, turn: String?)
             case notice(AgentNotice, turn: String?)
             case divider(AgentRow.AgentDivider)
@@ -462,7 +476,11 @@ extension AgentTimeline {
             var receivedCompletion = false
         }
 
+        let surfaceCache: [String: AgentSurfaceFetchResult]
+        let surfaceErrors: Set<String>
+        let localStates: [String: AgentSurfaceLocalState]
         var items: [Item] = []
+        var surfaces: [String: AgentSurfaceCard] = [:]
         var messages: [String: Message] = [:]
         var messageKeys: [String: String] = [:]
         var reasoning: [String: (AgentReasoning, turn: String?)] = [:]
@@ -484,6 +502,13 @@ extension AgentTimeline {
         /// Rows counted per turn, so a row keeps its ID (and whether it is open) when older turns come in before it.
         var counters: [String: Int] = [:]
         var currentTurn = "~"
+
+        init(surfaceCache: [String: AgentSurfaceFetchResult], surfaceErrors: Set<String>,
+             localStates: [String: AgentSurfaceLocalState]) {
+            self.surfaceCache = surfaceCache
+            self.surfaceErrors = surfaceErrors
+            self.localStates = localStates
+        }
 
         mutating func nextId(_ kind: String) -> String {
             counters[currentTurn, default: 0] += 1
@@ -580,6 +605,13 @@ extension AgentTimeline {
                     if let value = output.text ?? output.uri, !value.isEmpty { texts.append(value) }
                 }
                 if !texts.isEmpty { tools[id]?.0.output = texts.joined(separator: "\n") }
+                if tools[id]?.0.status == .completed {
+                    recordPresentUi(turn: turn, toolId: id, toolCallId: completed.toolCallId, outputs: outputs,
+                                    isCut: entry.isCut == true)
+                }
+
+            case .uiSurfaceStateChanged(let state):
+                applySurfaceState(state)
 
             case .turnPhaseChanged(let change):
                 switch change.phase {
@@ -718,6 +750,87 @@ extension AgentTimeline {
 
             default:
                 break
+            }
+        }
+
+        /// Promotes a successful Beutl `present_ui` call to a card row, as the desktop's timeline does. A newer or
+        /// invalid surface keeps its place as the unavailable card; a cut output fetches the whole call.
+        private mutating func recordPresentUi(turn: String?, toolId: String, toolCallId: String,
+                                              outputs: [RemoteToolOutputPart], isCut: Bool) {
+            guard let tool = tools[toolId]?.0, tool.name == "present_ui",
+                  AgentToolName.isBeutlServer(tool.serverName)
+            else { return }
+
+            let key = AgentSurfaceCard.key(turnId: turn, toolCallId: toolCallId)
+            let (decoded, hasPayload) = AgentUiSurface.decodeToolOutput(parts: outputs)
+
+            if let decoded {
+                promoteSurface(decoded, turn: turn, toolCallId: toolCallId)
+            } else if hasPayload {
+                promoteSurface(.unavailable, turn: turn, toolCallId: toolCallId)
+            } else if isCut {
+                if let cached = surfaceCache[key] {
+                    switch cached {
+                    case .surface(let surface): promoteSurface(surface, turn: turn, toolCallId: toolCallId)
+                    case .unavailable: promoteSurface(.unavailable, turn: turn, toolCallId: toolCallId)
+                    case .noPayload: break
+                    }
+                } else if surfaces[key] == nil {
+                    let cardId = AgentSurfaceCard.id(turnId: turn, toolCallId: toolCallId)
+                    surfaces[key] = AgentSurfaceCard(
+                        id: cardId, turnId: turn, toolCallId: toolCallId, surface: nil, surfaceId: nil,
+                        needsFetch: true, loadFailed: surfaceErrors.contains(key))
+                    items.append(.surface(key))
+                }
+            }
+        }
+
+        private mutating func promoteSurface(_ surface: AgentUiSurface, turn: String?, toolCallId: String) {
+            let key = AgentSurfaceCard.key(turnId: turn, toolCallId: toolCallId)
+            if var existing = surfaces[key] {
+                existing.surface = surface
+                existing.surfaceId = surface.surfaceId
+                existing.needsFetch = false
+                existing.loadFailed = false
+                surfaces[key] = existing
+            } else {
+                let cardId = AgentSurfaceCard.id(turnId: turn, toolCallId: toolCallId)
+                surfaces[key] = AgentSurfaceCard(
+                    id: cardId, turnId: turn, toolCallId: toolCallId, surface: surface,
+                    surfaceId: surface.surfaceId)
+                items.append(.surface(key))
+            }
+        }
+
+        /// Applies `uiSurfaceStateChanged`, which records an option applied on a card or a form submitted or skipped,
+        /// to the matching promoted card. A state event for another surface or one this build cannot match is ignored.
+        private mutating func applySurfaceState(_ state: AgentUiSurfaceStateChanged) {
+            let key = AgentSurfaceCard.key(turnId: state.surfaceTurnId, toolCallId: state.toolCallId)
+            guard var card = surfaces[key] else { return }
+            if let held = card.surface?.surfaceId ?? card.surfaceId, held != state.surfaceId { return }
+            if card.surfaceId == nil { card.surfaceId = state.surfaceId }
+            if let optionId = state.selectedOptionId, !optionId.isEmpty {
+                card.choose(optionId)
+            }
+            if state.formSkipped == true || state.formValues != nil {
+                let skipped = state.formSkipped == true
+                card.completeForm(AgentUiFormResult(
+                    isSkipped: skipped, values: skipped ? nil : state.formValues))
+            }
+            surfaces[key] = card
+        }
+
+        /// Shows the choices and form results the phone just sent before their state event comes back.
+        mutating func applyLocalStates() {
+            for (key, state) in localStates {
+                guard var card = surfaces[key] else { continue }
+                for optionId in state.chosenOptions {
+                    card.choose(optionId)
+                }
+                if let result = state.formResult {
+                    card.completeForm(result)
+                }
+                surfaces[key] = card
             }
         }
 
@@ -875,6 +988,10 @@ extension AgentTimeline {
                 case .user(let message, let turn):
                     if let turn { latest[turn] = nil }
                     rows.append(.user(message))
+                case .surface(let key):
+                    if let card = surfaces[key] {
+                        rows.append(.surface(card))
+                    }
                 case .divider(let divider):
                     rows.append(.divider(divider))
                 case .message(let id) where messages[id]?.reply.isFinal == true:

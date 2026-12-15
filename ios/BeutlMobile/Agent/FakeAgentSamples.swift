@@ -151,6 +151,26 @@ extension FakeAgentSource {
     static let musicThread = "c5b4a392-8d7e-4f6a-8b9c-0d1e2f3a4b63"
     static let routeThread = "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a64"
     static let logoThread = "f7e6d5c4-b3a2-4910-8f7e-6d5c4b3a2965"
+    static let styleThread = "b2d4c6e8-1a3b-4c5d-9e7f-8a0b1c2d3e75"
+    static let formThread = "e6a8c0d2-4f5a-4b6c-8d7e-9f0a1b2c3d77"
+    static let reviewThread = "d4f6e8a0-3c5d-4e7f-9a1b-2c3d4e5f6a76"
+    static let compareThread = "f8b0d2e4-6a7c-4e8f-9a0b-1c2d3e4f5a78"
+
+    private static let styleCardJSON = #"""
+    {"isSuccess":true,"value":{"uiVersion":1,"surface":{"surfaceId":"title-card-style","title":"Title card style","version":1,"badge":"Step 1 of 2","subtitle":"Pick the look for the intro title card.","body":{"kind":"stack","orientation":"vertical","spacing":12,"children":[{"kind":"metrics","items":[{"label":"Duration","value":"1.6 s","detail":"4 sections"},{"label":"Sections","value":"4","detail":"Intro · Features · Pricing · Outro"},{"label":"Font","value":"Inter Display","detail":"Brand preset"}]},{"kind":"text","text":"Choose the look","tone":"heading"},{"kind":"optionGallery","options":[{"id":"bold","title":"Bold centered","image":"/Users/studio/Project/renders/title-bold.png","detail":"Inter Display Black, 96 pt, centered over the logo.","badge":"Recommended","action":{"type":"sendPrompt","label":"Apply","prompt":"Use the bold centered title card."}},{"id":"lower","title":"Lower third","image":"renders/title-lower.png","detail":"Left aligned with a 2 px underline and room for a kicker."},{"id":"split","title":"Split reveal","image":"renders/title-split.png","detail":"The title slides in from both sides behind the logo.","action":{"type":"sendPrompt","label":"Apply","prompt":"Use the split reveal and keep the title card under 1.5 s."}}]}]},"actions":[{"type":"navigate","label":"Open scene","uri":"beutl://scene/main","primary":false},{"type":"copy","label":"Copy timing","text":"{\"duration\":1.6,\"sections\":4}","primary":false},{"type":"sendPrompt","label":"Use this style","prompt":"Use the bold centered title card with the current settings.","primary":true}]}}}
+    """#
+
+    private static let formCardJSON = #"""
+    {"isSuccess":true,"value":{"uiVersion":1,"surface":{"surfaceId":"title-card-details","title":"Title card details","version":1,"badge":"Step 2 of 2","subtitle":"Tune the timing, colors and type for the title card.","body":{"kind":"stack","orientation":"vertical","spacing":12,"children":[{"kind":"form","submitLabel":"Apply","skipLabel":"Skip","fields":[{"type":"color","id":"accent","label":"Accent color","default":"#FF2563EB"},{"type":"palette","id":"brand","label":"Brand palette","default":["#FFEAEBED","#FF2563EB","#FF0E0E0F"],"maxColors":5,"help":"Up to five colors for the card and underline."},{"type":"duration","id":"fade","label":"Fade length","default":0.5,"min":0,"max":5,"help":"Type 0.5s, 15f or 00:00:00:15."},{"type":"font","id":"font","label":"Font","options":["Inter Display","Noto Sans JP","Helvetica Neue"],"default":"Inter Display"},{"type":"toggle","id":"shadow","label":"Drop shadow","default":true,"help":"A soft shadow keeps the title readable over bright frames."},{"type":"text","id":"kicker","label":"Kicker","default":"Beutl 2.0","placeholder":"Small line above the title","maxLength":80},{"type":"number","id":"size","label":"Title size","min":40,"max":120,"step":2,"unit":"pt","default":72},{"type":"choice","id":"timing","label":"Timing","required":true,"options":[{"id":"1.2","label":"1.2 s","detail":"Snappy"},{"id":"1.6","label":"1.6 s","detail":"Balanced"},{"id":"2.0","label":"2.0 s","detail":"Relaxed"}],"default":"1.6","help":"How long the title stays on screen."}]}]},"actions":[{"type":"sendPrompt","label":"Apply details","prompt":"Apply these title card details.","primary":true}]}}}
+    """#
+
+    private static let reviewCardJSON = #"""
+    {"isSuccess":true,"value":{"uiVersion":1,"surface":{"surfaceId":"grade-review","title":"Match the B-roll grade","version":1,"badge":"Review","subtitle":"Compare the look and fine-tune the fade.","body":{"kind":"stack","orientation":"vertical","spacing":12,"children":[{"kind":"easing","preset":"CubicEaseOut","label":"Title fade · easing","target":{"objectId":"7f1c34a2-5e6f-4a70-8b9c-1d2e3f4a5b6c","propertyName":"Opacity","elementId":"2b3c4d5e-6f70-4a81-9b2c-3d4e5f6a7b8c","sceneId":"1a2b3c4d-5e6f-4a70-8b9c-0d1e2f3a4b5c","keyFrameIndex":0,"keyTimeSeconds":0.5}},{"kind":"propertyEditor","targets":[{"objectId":"8f1c34a2-5e6f-4a70-8b9c-1d2e3f4a5b6c","propertyName":"Exposure","label":"Exposure"},{"objectId":"8f1c34a2-5e6f-4a70-8b9c-1d2e3f4a5b6c","propertyName":"Saturation","label":"Saturation"}]},{"kind":"tool","toolId":"color_scopes","label":"Scopes"},{"kind":"callout","severity":"success","message":"The grade now matches the interview lighting."}]},"actions":[{"type":"sendPrompt","label":"Regenerate the grade","prompt":"Regenerate the grade and compare it again.","primary":true}]}}}
+    """#
+
+    private static let compareCardJSON = #"""
+    {"isSuccess":true,"value":{"uiVersion":1,"surface":{"surfaceId":"title-card-compare","title":"Compare the title card looks","version":1,"badge":"Review","subtitle":"Before and after for the intro title card.","body":{"kind":"stack","orientation":"vertical","spacing":12,"children":[{"kind":"compare","mode":"split","before":{"image":"renders/title-before.png","label":"Before"},"after":{"image":"renders/title-after.png","label":"After"}},{"kind":"actionList","items":[{"title":"Render a preview frame","detail":"Export the title card at 00:00:14.00 to check the type.","badge":"PNG","action":{"type":"sendPrompt","label":"Render","prompt":"Render a preview frame of the title card at 00:00:14.00."}}]}]},"actions":[{"type":"navigate","label":"Open scene","uri":"beutl://scene/main","primary":false},{"type":"sendPrompt","label":"Use the bold centered style","prompt":"Use the bold centered title card style.","primary":true}]}}}
+    """#
 
     /// Providers as a desktop with Claude Code and Codex set up lists them.
     static let sampleProviders = RemoteAgentProviders(
@@ -291,6 +311,32 @@ extension FakeAgentSource {
             .question("q-2", "Which map style should the animation use?", header: "Map style",
                       options: ["Satellite", "Illustrated", "Minimal line"])
 
+        // Generative UI: style gallery, details form, compare card and review card with easing and live editors.
+        let style = FakeTurn(threadId: styleThread, turnId: "t-style-1", at: ago(21))
+        style.user("Give me title card options for the intro.")
+            .tool("call-style", "mcp__beutl__present_ui", input: .object(["intent": .string("title card")]),
+                  output: styleCardJSON)
+            .message("Here is a style card for the intro. Pick a look and tune the details in the next card.")
+            .completed()
+
+        let form = FakeTurn(threadId: formThread, turnId: "t-form-1", at: ago(23))
+        form.user("Let me tune the timing, colors and type for the title card.")
+            .tool("call-form", "mcp__beutl__present_ui", output: formCardJSON)
+            .message("Adjust the details and submit them; I will apply the card to all four sections.")
+            .completed()
+
+        let review = FakeTurn(threadId: reviewThread, turnId: "t-review-1", at: ago(17))
+        review.user("Match the B-roll to the interview and check the title fade easing.")
+            .tool("call-review", "mcp__beutl__present_ui", output: reviewCardJSON)
+            .message("The easing is a curve snapshot; the live editors stay on the desktop.")
+            .completed()
+
+        let compare = FakeTurn(threadId: compareThread, turnId: "t-compare-1", at: ago(19))
+        compare.user("Show me the title card before and after the change.")
+            .tool("call-compare", "mcp__beutl__present_ui", output: compareCardJSON)
+            .message("The compare shows the new title card. Render a preview frame to check the type.")
+            .completed()
+
         // Title Animation Tests: a long thread of tall Japanese replies, more turns than one page holds.
         let logo = (0..<14).flatMap { index in
             let turn = FakeTurn(threadId: logoThread, turnId: "t-logo-\(index)", at: ago(Double(60 * 3 - index * 10)))
@@ -340,6 +386,22 @@ extension FakeAgentSource {
                     summary: summary(musicThread, "Pick music for the outro", provider: "claude",
                                      model: "claude-sonnet-5-5", state: .idle, unread: false, at: ago(60 * 5)),
                     events: music.events),
+                Thread(
+                    summary: summary(styleThread, "Choose a title card style", provider: "claude",
+                                     model: "claude-opus-5-5", state: .idle, unread: false, at: ago(21)),
+                    events: style.events),
+                Thread(
+                    summary: summary(formThread, "Tune the title card details", provider: "claude",
+                                     model: "claude-opus-5-5", state: .idle, unread: false, at: ago(23)),
+                    events: form.events),
+                Thread(
+                    summary: summary(reviewThread, "Review the grade and easing", provider: "codex",
+                                     model: "gpt-6.2", state: .idle, unread: false, at: ago(17)),
+                    events: review.events),
+                Thread(
+                    summary: summary(compareThread, "Compare the title card looks", provider: "codex",
+                                     model: "gpt-6.2", state: .idle, unread: false, at: ago(19)),
+                    events: compare.events),
             ],
             "travel-vlog": [
                 Thread(

@@ -20,6 +20,10 @@ enum RemoteThreadMethods {
     static let respondPermission = "threads/respondPermission"
     static let answerQuestion = "threads/answerQuestion"
     static let cancelTurn = "threads/cancelTurn"
+
+    /// The capability of Generative UI card responses, offered alongside `threads.write`.
+    static let surfaceCapability = "threads.surface"
+    static let respondSurface = "threads/respondSurface"
 }
 
 /// The desktop's Beutl does not show its agent threads to phones; it is older than this app.
@@ -209,13 +213,24 @@ actor RemoteAgentSource: AgentSource {
         _ = try await act(RemoteThreadMethods.cancelTurn, params: params)
     }
 
+    func respondSurface(projectId: String, threadId: String, answer: AgentSurfaceAnswer) async throws {
+        let params = try JSONValue.encode(RemoteSurfaceResponseParams(
+            projectId: projectId, threadId: threadId, toolCallId: answer.toolCallId,
+            surfaceId: answer.surfaceId, surfaceTurnId: answer.surfaceTurnId, optionId: answer.optionId,
+            formValues: answer.formValues, formSkipped: answer.formSkipped, prompt: answer.prompt,
+            navigateUri: answer.navigateUri))
+        _ = try await act(RemoteThreadMethods.respondSurface, params: params,
+                          capability: RemoteThreadMethods.surfaceCapability)
+    }
+
     /// Sends an action once the connection is on a session. Unlike a read, an action whose session ended before it
     /// was answered is not sent again: it may have run on the desktop, and a message must not run twice.
-    private func act(_ method: String, params: JSONValue?) async throws -> JSONValue {
+    private func act(_ method: String, params: JSONValue?,
+                     capability: String = RemoteThreadMethods.writeCapability) async throws -> JSONValue {
         while true {
             try await waitUntilConnected()
             if let session = await connection.session, await !session.isClosed {
-                guard await session.supports(RemoteThreadMethods.writeCapability) else {
+                guard await session.supports(capability) else {
                     throw RemoteThreadActionsUnsupportedError()
                 }
                 return try await session.request(method, params: params)
