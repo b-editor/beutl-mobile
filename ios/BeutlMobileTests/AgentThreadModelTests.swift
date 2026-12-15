@@ -788,6 +788,82 @@ struct MarkdownBlockTests {
             .code(language: "md", text: "```\ninner\n```"),
         ])
     }
+
+    @Test func parsesTablesWithAlignmentAndEscapedPipes() {
+        #expect(MarkdownBlock.parse("""
+            | Track | Mood | Length |
+            | :--- | :---: | ---: |
+            | Paper Lanterns | Calm | 0:18 |
+            | `A|B` | Upbeat | 0:18 |
+            | A\\|B | Cinematic | 0:18 |
+            """) == [
+            .table(header: ["Track", "Mood", "Length"], alignments: [.leading, .center, .trailing], rows: [
+                ["Paper Lanterns", "Calm", "0:18"],
+                ["`A|B`", "Upbeat", "0:18"],
+                ["A\\|B", "Cinematic", "0:18"],
+            ]),
+        ])
+    }
+
+    @Test func acceptsATableWithoutOuterPipesAndStopsAtABlankLine() {
+        #expect(MarkdownBlock.parse("""
+            Name | Value
+            --- | ---
+            Fade | 2 s
+
+            after the table
+            """) == [
+            .table(header: ["Name", "Value"], alignments: [.leading, .leading], rows: [["Fade", "2 s"]]),
+            .paragraph("after the table"),
+        ])
+    }
+
+    @Test func leavesAMismatchedDelimiterAsParagraphs() {
+        #expect(MarkdownBlock.parse("| A | B |\n| --- |\n| 1 | 2 |") == [
+            .paragraph("| A | B |\n| --- |\n| 1 | 2 |"),
+        ])
+    }
+
+    @Test func parsesTaskListsAndTheirContinuation() {
+        #expect(MarkdownBlock.parse("""
+            - [x] Found three tracks
+            - [ ] Pick the outro
+              with a second line
+            1. [X] Place it
+            """) == [
+            .taskItem(isChecked: true, text: "Found three tracks", indent: 0),
+            .taskItem(isChecked: false, text: "Pick the outro\nwith a second line", indent: 0),
+            .taskItem(isChecked: true, text: "Place it", indent: 0),
+        ])
+    }
+
+    @Test func readsSetextHeadings() {
+        #expect(MarkdownBlock.parse("Title\n===\n\nSubtitle\n---") == [
+            .heading(level: 1, text: "Title"),
+            .heading(level: 2, text: "Subtitle"),
+        ])
+    }
+
+    @Test func keepsBackslashesLiteralInsideCodeSpans() {
+        // A backslash before the closing backtick is part of the code text, not an escape of the backtick.
+        #expect(MarkdownBlock.parse("Name | Value\n--- | ---\n`C:\\` | ready") == [
+            .table(header: ["Name", "Value"], alignments: [.leading, .leading], rows: [["`C:\\`", "ready"]]),
+        ])
+    }
+
+    @Test func keepsUnmatchedBacktickTextWhenTheRowEndsWithAPipe() {
+        #expect(MarkdownBlock.parse("| A | B | C |\n| --- | --- | --- |\n| a | `b | c |") == [
+            .table(
+                header: ["A", "B", "C"], alignments: [.leading, .leading, .leading],
+                rows: [["a", "`b | c |", ""]]),
+        ])
+    }
+
+    @Test func showsImageAltTextWithoutItsLink() {
+        let text = MarkdownBlock.inline("Before ![a frame](https://beutl.net/frame.png) after")
+        #expect(String(text.characters) == "Before a frame after")
+        #expect(text.runs.allSatisfy { $0.imageURL == nil })
+    }
 }
 
 struct MarkdownLinkTests {
