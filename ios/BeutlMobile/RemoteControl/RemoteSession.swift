@@ -19,6 +19,10 @@ struct RemoteSessionOptions: Sendable {
     var ackDelay: Duration = .milliseconds(200)
     /// Acknowledge at once after this many unacknowledged messages.
     var ackEvery = 32
+    /// The longest a request waits for its answer, from the moment it is sent (including a session resume while it is
+    /// queued). When it passes, the request fails with `RemoteRequestTimeoutError` and is cancelled with
+    /// `$/cancelRequest`.
+    var requestTimeout: Duration = .seconds(30)
     var requestHandler: RemoteRequestHandler?
     /// Receives every notification as well as the session's own subscribers, from the first one on.
     var notificationSink: (@Sendable (RemoteNotification) -> Void)?
@@ -46,6 +50,8 @@ actor RemoteSession {
     private var link: RemoteLink?
     private var unacked: [RemoteDataMessage] = []
     private var pending: [Int64: CheckedContinuation<JSONValue, any Error>] = [:]
+    /// The deadlines of the requests in ``pending``, cancelled when their answer arrives.
+    private var requestTimeouts: [Int64: Task<Void, Never>] = [:]
     private var incoming: [JSONValue: Task<Void, Never>] = [:]
     private var sent = 0
     private(set) var received = 0
@@ -82,8 +88,16 @@ actor RemoteSession {
     // MARK: JSON-RPC
 
     /// Sends a request and waits for its response. While the session has no transport the request waits in the
-    /// session and goes out after the next resume. Cancelling the task sends `$/cancelRequest`.
+    /// session and goes out after the next resume. Cancelling the task sends `$/cancelRequest`; after
+    /// `requestTimeout` without an answer the request fails with `RemoteRequestTimeoutError` and the same
+    /// cancellation goes out.
     func request(_ method: String, params: JSONValue? = nil) async throws -> JSONValue {
+        try await request(method, params: params, timeout: options.requestTimeout)
+    }
+
+    /// Sends a request with an explicit deadline. `timeout` nil waits without a deadline, as the handshake does
+    /// (its own timeout covers it).
+    func request(_ method: String, params: JSONValue? = nil, timeout: Duration?) async throws -> JSONValue {
         guard !isClosed else { throw RemoteSessionClosedError(reason: closeReason) }
         nextRequestId += 1
         let id = nextRequestId
@@ -97,6 +111,12 @@ actor RemoteSession {
                     return
                 }
                 pending[id] = continuation
+                if let timeout {
+                    requestTimeouts[id] = Task {
+                        do { try await Task.sleep(for: timeout) } catch { return }
+                        await self.expireRequest(id, method: method)
+                    }
+                }
                 send(body)
             }
         } onCancel: {
@@ -108,6 +128,17 @@ actor RemoteSession {
         _ method: String, params: Params, as type: Result.Type = Result.self
     ) async throws -> Result {
         let result = try await request(method, params: JSONValue.encode(params))
+        do {
+            return try JSONValue.decode(type, from: result)
+        } catch {
+            throw RemoteRPCError(code: RemoteErrorCodes.internalError, message: "\(method) returned an unexpected result.")
+        }
+    }
+
+    private func request<Params: Encodable & Sendable, Result: Decodable & Sendable>(
+        _ method: String, params: Params, timeout: Duration?, as type: Result.Type
+    ) async throws -> Result {
+        let result = try await request(method, params: JSONValue.encode(params), timeout: timeout)
         do {
             return try JSONValue.decode(type, from: result)
         } catch {
@@ -137,7 +168,9 @@ actor RemoteSession {
     // MARK: Client handshake support
 
     func initializeClient(_ params: RemoteInitializeParams) async throws {
-        let result: RemoteInitializeResult = try await request(RemoteProtocolConstants.initializeMethod, params: params)
+        // The handshake's own timeout covers this request.
+        let result: RemoteInitializeResult = try await request(
+            RemoteProtocolConstants.initializeMethod, params: params, timeout: nil, as: RemoteInitializeResult.self)
         guard (params.minProtocolVersion...params.protocolVersion).contains(result.protocolVersion) else {
             throw RemoteProtocolError("The host chose protocol version \(result.protocolVersion), which this client does not speak.")
         }
@@ -192,6 +225,9 @@ actor RemoteSession {
         if notifyPeer { current?.post(.close(RemoteCloseMessage(reason: reason))) }
         let failed = pending
         pending = [:]
+        let timeouts = requestTimeouts
+        requestTimeouts = [:]
+        for task in timeouts.values { task.cancel() }
         for task in incoming.values { task.cancel() }
         incoming = [:]
         unacked = []
@@ -228,8 +264,16 @@ actor RemoteSession {
     }
 
     private func cancelRequest(_ id: Int64) {
+        requestTimeouts.removeValue(forKey: id)?.cancel()
         guard let continuation = pending.removeValue(forKey: id) else { return }
         continuation.resume(throwing: CancellationError())
+        try? notify(RemoteProtocolConstants.cancelRequestMethod, params: .object(["id": .integer(id)]))
+    }
+
+    private func expireRequest(_ id: Int64, method: String) {
+        requestTimeouts.removeValue(forKey: id)
+        guard let continuation = pending.removeValue(forKey: id) else { return }
+        continuation.resume(throwing: RemoteRequestTimeoutError(method: method))
         try? notify(RemoteProtocolConstants.cancelRequestMethod, params: .object(["id": .integer(id)]))
     }
 
@@ -332,6 +376,7 @@ actor RemoteSession {
         }
 
         guard case .integer(let responseId) = id, let continuation = pending.removeValue(forKey: responseId) else { return }
+        requestTimeouts.removeValue(forKey: responseId)?.cancel()
         if case .object(let error) = members["error"] {
             if case .integer(let code) = error["code"], case .string(let message) = error["message"] {
                 continuation.resume(throwing: RemoteRPCError(code: Int(code), message: message, data: error["data"]))

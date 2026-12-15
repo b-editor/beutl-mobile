@@ -9,7 +9,7 @@ struct RemoteControlClientTests {
     let relay = FakeRelay()
     let identity = RemoteIdentity.generate()
 
-    private func makeClient() -> RemoteControlClient {
+    private func makeClient(requestTimeout: Duration = .seconds(300)) -> RemoteControlClient {
         var configuration = RemoteRelayConfiguration.bearer(
             baseURL: URL(string: "https://beutl.test")!, deviceName: "Yuto's iPhone", appVersion: "0.1.0",
             accessToken: { "token" })
@@ -17,9 +17,10 @@ struct RemoteControlClientTests {
         let relayClient = RemoteRelayClient(
             key: identity.publicKey, configuration: configuration, socketFactory: relay.factory,
             sleep: { try await Task.sleep(for: $0) })
+        var options = RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: "0.1.0"))
+        options.session.requestTimeout = requestTimeout
         return RemoteControlClient(
-            identity: identity, relay: relayClient,
-            options: RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: "0.1.0")),
+            identity: identity, relay: relayClient, options: options,
             approvalRetry: .milliseconds(20), backoff: [.milliseconds(10)])
     }
 
@@ -239,6 +240,30 @@ struct RemoteControlClientTests {
         await stop(client)
     }
 
+    @Test func aSilentDesktopTimesOutTheProjectListSoItCanBeRetried() async throws {
+        let client = makeClient(requestTimeout: .milliseconds(150))
+        client.setActive(true)
+        let host = await makeHost()
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let source = client.projectSource(forHost: fingerprint)
+        client.connect(toHost: fingerprint)
+
+        let first = Task { try await source.listProjects() }
+        let request = try await next(host.received)
+        #expect(request["method"] == "projects/list")
+        await #expect(throws: RemoteRequestTimeoutError(method: "projects/list")) { try await first.value }
+        let cancel = try await next(host.received)
+        #expect(cancel["method"] == "$/cancelRequest")
+
+        // The desktop answers the retry: the screen can list again.
+        let retry = Task { try await source.listProjects() }
+        let retryRequest = try await next(host.received)
+        await host.respond(to: retryRequest, result: Self.list(["a"]))
+        #expect(try await retry.value.map(\.id) == ["a"])
+        await stop(client)
+    }
+
     @Test func saysWhenTheDesktopCannotListProjects() async throws {
         let client = makeClient()
         client.setActive(true)
@@ -248,6 +273,27 @@ struct RemoteControlClientTests {
         let source = client.projectSource(forHost: fingerprint)
         client.connect(toHost: fingerprint)
         await #expect(throws: RemoteProjectsUnsupportedError.self) { try await source.listProjects() }
+        await stop(client)
+    }
+
+    @Test func aSilentDesktopDoesNotHoldADetachedProjectClose() async throws {
+        let client = makeClient(requestTimeout: .milliseconds(150))
+        client.setActive(true)
+        let host = await makeHost()
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let source = client.agentSource(forHost: fingerprint)
+        client.connect(toHost: fingerprint)
+        try await eventually("connected") {
+            await MainActor.run { client.controlState(forHost: fingerprint) == .connected }
+        }
+
+        let closing = Task { await source.closeProject(id: "p") }
+        let request = try await next(host.received)
+        #expect(request["method"] == "projects/close")
+        await closing.value
+        let cancel = try await next(host.received)
+        #expect(cancel["method"] == "$/cancelRequest")
         await stop(client)
     }
 
