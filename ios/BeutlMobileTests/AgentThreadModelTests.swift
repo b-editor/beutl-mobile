@@ -844,6 +844,21 @@ struct MarkdownBlockTests {
         ])
     }
 
+    @Test func keepsBackslashesLiteralInsideCodeSpans() {
+        // A backslash before the closing backtick is part of the code text, not an escape of the backtick.
+        #expect(MarkdownBlock.parse("Name | Value\n--- | ---\n`C:\\` | ready") == [
+            .table(header: ["Name", "Value"], alignments: [.leading, .leading], rows: [["`C:\\`", "ready"]]),
+        ])
+    }
+
+    @Test func keepsUnmatchedBacktickTextWhenTheRowEndsWithAPipe() {
+        #expect(MarkdownBlock.parse("| A | B | C |\n| --- | --- | --- |\n| a | `b | c |") == [
+            .table(
+                header: ["A", "B", "C"], alignments: [.leading, .leading, .leading],
+                rows: [["a", "`b | c |", ""]]),
+        ])
+    }
+
     @Test func showsImageAltTextWithoutItsLink() {
         let text = MarkdownBlock.inline("Before ![a frame](https://beutl.net/frame.png) after")
         #expect(String(text.characters) == "Before a frame after")

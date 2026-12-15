@@ -196,7 +196,7 @@ enum MarkdownBlock: Equatable, Sendable {
         var index = 0
         while index < characters.count {
             let character = characters[index]
-            if character == "\\" {
+            if character == "\\", !inCode {
                 index += 2
                 continue
             }
@@ -225,12 +225,14 @@ enum MarkdownBlock: Equatable, Sendable {
         var current = ""
         var inCode = false
         var codeTicks = 0
+        var trailingSeparator = false
         var index = 0
         while index < characters.count {
             let character = characters[index]
-            if character == "\\", index + 1 < characters.count {
+            if character == "\\", !inCode, index + 1 < characters.count {
                 current.append(character)
                 current.append(characters[index + 1])
+                trailingSeparator = false
                 index += 2
                 continue
             }
@@ -244,30 +246,25 @@ enum MarkdownBlock: Equatable, Sendable {
                 } else if run == codeTicks {
                     inCode = false
                 }
+                trailingSeparator = false
                 index += run
                 continue
             }
             if character == "|", !inCode {
                 cells.append(current)
                 current = ""
+                trailingSeparator = true
                 index += 1
                 continue
             }
             current.append(character)
+            trailingSeparator = false
             index += 1
         }
         cells.append(current)
-        if trimmed.hasPrefix("|"), cells.count > 1 { cells.removeFirst() }
-        if trimmed.hasSuffix("|"), cells.count > 1, !endsWithEscapedPipe(trimmed) { cells.removeLast() }
+        if trimmed.hasPrefix("|"), cells.first == "", cells.count > 1 { cells.removeFirst() }
+        if trailingSeparator, cells.count > 1 { cells.removeLast() }
         return cells.map { $0.trimmingCharacters(in: .whitespaces) }
-    }
-
-    private static func endsWithEscapedPipe(_ text: String) -> Bool {
-        var backslashes = 0
-        for character in text.dropLast().reversed() {
-            if character == "\\" { backslashes += 1 } else { break }
-        }
-        return !backslashes.isMultiple(of: 2)
     }
 
     private static func tableAlignments(_ line: String) -> [TableAlignment]? {
