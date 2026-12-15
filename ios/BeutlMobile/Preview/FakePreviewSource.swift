@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// A ``PreviewSource`` that plays made-up scenes without a desktop, for screenshots and SwiftUI previews. It keeps a
 /// playhead as the desktop does (seeks and steps land on frames, the end pauses on the last frame), answers offers at
@@ -305,11 +306,20 @@ extension FakePreviewSource {
 final class FakePreviewPeer: PreviewPeer {
     let events: AsyncStream<PreviewPeerEvent>
     private let continuation: AsyncStream<PreviewPeerEvent>.Continuation
+    let frames: AsyncStream<UIImage>
+    private let frameContinuation: AsyncStream<UIImage>.Continuation
     let picture: PreviewPicture
+    private let frame: UIImage?
 
     init(picture: PreviewPicture) {
         self.picture = picture
         (events, continuation) = AsyncStream.makeStream(of: PreviewPeerEvent.self)
+        (frames, frameContinuation) = AsyncStream.makeStream(of: UIImage.self)
+        if case .pattern(let hue, let title) = picture {
+            frame = Self.pictureFrame(hue: hue, title: title)
+        } else {
+            frame = nil
+        }
     }
 
     func makeOffer() async throws -> String {
@@ -319,11 +329,38 @@ final class FakePreviewPeer: PreviewPeer {
 
     func setAnswer(_ sdp: String) async throws {
         continuation.yield(.state(.connected))
+        if let frame { frameContinuation.yield(frame) }
     }
 
     func addCandidate(_ candidate: String, sdpMid: String?) async throws {}
 
     func close() {
         continuation.finish()
+        frameContinuation.finish()
+    }
+
+    /// A still of the fake scene, so the agent screen's live backdrop shows the same picture as the preview.
+    private static func pictureFrame(hue: Double, title: String) -> UIImage {
+        let size = CGSize(width: 640, height: 360)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let cg = context.cgContext
+            let space = CGColorSpaceCreateDeviceRGB()
+            let colors = [
+                UIColor(hue: hue, saturation: 0.7, brightness: 0.78, alpha: 1).cgColor,
+                UIColor(hue: hue, saturation: 0.8, brightness: 0.32, alpha: 1).cgColor,
+                UIColor.black.cgColor,
+            ] as CFArray
+            if let gradient = CGGradient(colorsSpace: space, colors: colors, locations: [0, 0.5, 1]) {
+                cg.drawLinearGradient(
+                    gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            }
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 40, weight: .heavy),
+                .foregroundColor: UIColor.white,
+            ]
+            (title as NSString).draw(at: CGPoint(x: 44, y: size.height * 0.42), withAttributes: attributes)
+        }
     }
 }

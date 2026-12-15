@@ -4,8 +4,9 @@ import UIKit
 /// The picture of the project: blurred and dimmed behind the agent screen, and the stand-in for the stream on the
 /// preview until the video arrives. Decoration only.
 ///
-/// ``ThumbnailBackdropSource`` gives the project's thumbnail. When the live preview stream lands, a source with its
-/// current frame takes its place; the screen only knows this protocol.
+/// ``AgentBackdropView`` takes the live preview frame while the stream is running and the project's thumbnail as
+/// its fallback (`projects/thumbnail`), so the picture behind the agent is the project's edited frame and stays the
+/// same picture as it sharpens into the preview.
 @MainActor
 protocol AgentBackdropSource: AnyObject {
     /// The picture to show, or nil for the plain background. Read it in a view body; an `@Observable` source makes
@@ -16,7 +17,8 @@ protocol AgentBackdropSource: AnyObject {
     func run(maxSize: Int) async
 }
 
-/// The project's thumbnail (`projects/thumbnail`), from the project list's cache.
+/// The project's thumbnail (`projects/thumbnail`), from the project list's cache: the backdrop until the preview
+/// stream sends its first frame.
 @MainActor
 final class ThumbnailBackdropSource: AgentBackdropSource {
     private let thumbnails: ThumbnailCache
@@ -41,11 +43,15 @@ final class ThumbnailBackdropSource: AgentBackdropSource {
 /// ``ProjectSwitchTransition``.
 struct AgentBackdropView: View {
     let source: any AgentBackdropSource
+    /// The preview stream's latest frame, preferred over the source's thumbnail while the stream is running.
+    var liveImage: UIImage?
     /// 0 on the agent, 1 on the preview.
     var progress: Double = 0
     /// The player's frame in global coordinates, or nil while it is not known: the picture then covers the screen.
     var player: CGRect?
     var reduceMotion = false
+
+    private var picture: UIImage? { liveImage ?? source.image }
 
     var body: some View {
         GeometryReader { geometry in
@@ -58,7 +64,7 @@ struct AgentBackdropView: View {
                 // Black on the preview, as in the concept mock: the picture is the stream there.
                 Color.black
                 BeutlTheme.background.opacity(values.scrimOpacity)
-                if let image = source.image {
+                if let image = picture {
                     ForEach(values.frames.indices, id: \.self) { index in
                         let frame = values.frames[index]
                         Image(uiImage: image)
@@ -83,12 +89,12 @@ struct AgentBackdropView: View {
             }
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .clipped()
-            .animation(.easeOut(duration: 0.4), value: source.image)
+            .animation(.easeOut(duration: 0.4), value: picture)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        // The host's thumbnail is at most 480 px wide; the blur hides that.
+        // The host's thumbnail is at most 480 px wide; the blur hides that. The live frame replaces it as a fallback.
         .task(id: ObjectIdentifier(source)) { await source.run(maxSize: 480) }
     }
 }

@@ -13,10 +13,10 @@ enum ProjectMode: String, Hashable, CaseIterable {
 /// picture from behind the agent to the player's frame while the agent slides out and the preview slides in. A swipe
 /// follows the finger and settles by velocity or by the nearer end; the control plays the same settle.
 ///
-/// The preview stays laid out beside the agent with a model that has fetched the playback but does not run, so the
-/// swipe can show it and the picture can land on its player. Its stream starts once a swipe or the control commits to
-/// it, and closes once the screen has settled back on the agent; a new model, with a new stream, waits for the next
-/// visit.
+/// The preview stays laid out beside the agent with a model that runs while the screen is open in the foreground:
+/// its stream feeds the shared blurred backdrop behind the agent and the player on the preview, at the desktop's
+/// `background` quality on the agent and `full` on the preview. Swiping or the control switches quality as it
+/// commits; closing the project or sending the app to the background closes the stream.
 ///
 /// On the agent, the navigation bar shows the thread's title; tapping it opens a menu of the project's threads and
 /// "New Thread", which switches the thread in place. On the preview, it shows the scene, and its menu the project's
@@ -30,16 +30,16 @@ struct AgentProjectView: View {
     @State private var progress: Double
     /// The progress when the current swipe began; nil when no swipe is under way.
     @State private var swipeBase: Double?
-    /// The preview's model; it runs while the preview is the committed screen.
+    /// The preview's model; it runs while the project is open in the foreground.
     @State private var preview: PreviewModel
     @State private var size: CGSize = .zero
     /// The player's frame in global coordinates where it rests, unmoved by the preview's slide.
     @State private var playerFrame: CGRect?
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     /// Not state: the list hands over a new source when the project's thumbnail version changes.
     private let backdrop: any AgentBackdropSource
-    private let previewSource: any PreviewSource
     private let startsFullScreen: Bool
     /// Fake data only: holds the transition at this progress, for screenshots.
     private let frozenProgress: Double?
@@ -54,11 +54,16 @@ struct AgentProjectView: View {
         let mode = frozenProgress.map { ProjectSwitchTransition.settledMode(progress: $0, velocity: 0) } ?? mode
         _mode = State(initialValue: mode)
         _progress = State(initialValue: frozenProgress ?? ProjectSwitchTransition.progress(of: mode))
-        _preview = State(initialValue: PreviewModel(projectId: project.id, source: previewSource))
+        _preview = State(initialValue: PreviewModel(
+            projectId: project.id, source: previewSource, quality: mode == .preview ? .full : .background))
         self.backdrop = backdrop
-        self.previewSource = previewSource
         self.startsFullScreen = startsFullScreen && mode == .preview
         self.frozenProgress = frozenProgress
+    }
+
+    /// Whether the preview's stream should run: while the project is open and the app is in the foreground.
+    private var previewRuns: Bool {
+        scenePhase != .background && model.loadState == .loaded
     }
 
     /// The screen the control shows as chosen: the one the transition is nearer.
@@ -119,7 +124,9 @@ struct AgentProjectView: View {
         // The whole screen takes the swipe, empty space included, as the mock's does.
         .contentShape(Rectangle())
         .background {
-            AgentBackdropView(source: backdrop, progress: progress, player: playerFrame, reduceMotion: reduceMotion)
+            AgentBackdropView(
+                source: backdrop, liveImage: preview.liveFrame, progress: progress, player: playerFrame,
+                reduceMotion: reduceMotion)
         }
         .gesture(ProjectSwipeGesture(
             from: mode, isEnabled: model.loadState == .loaded && frozenProgress == nil,
@@ -166,10 +173,14 @@ struct AgentProjectView: View {
             }
         }
         .task { await model.run() }
-        // The scene's size and playhead, so the picture lands on a player of the right shape and the controls slide
-        // in filled; one request, no stream.
-        .task(id: ObjectIdentifier(preview)) {
-            if mode == .agent { await preview.load() }
+        // The stream runs while the project is open in the foreground, on the agent screen too; its frames fill
+        // the blurred backdrop and continue into the preview when swiping.
+        .task(id: previewRuns) {
+            guard previewRuns else { return }
+            await preview.run()
+        }
+        .onChange(of: mode) { _, mode in
+            Task { await preview.setQuality(mode == .preview ? .full : .background) }
         }
     }
 
@@ -189,8 +200,6 @@ struct AgentProjectView: View {
         } completion: {
             guard target == .agent, progress == 0, swipeBase == nil, mode == .preview else { return }
             mode = .agent
-            // The old model's task ends with the screen and closes its stream; the next visit gets a new one.
-            preview = PreviewModel(projectId: project.id, source: previewSource)
         }
     }
 

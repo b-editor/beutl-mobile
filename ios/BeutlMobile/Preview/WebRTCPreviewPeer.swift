@@ -26,6 +26,8 @@ final class WebRTCPreviewPeer: PreviewPeer {
     }()
 
     let events: AsyncStream<PreviewPeerEvent>
+    let frames: AsyncStream<UIImage>
+    private let frameRenderer: FrameRenderer
     private(set) var picture: PreviewPicture = .none
     private let connection: RTCPeerConnection?
     private let observer: Observer
@@ -37,6 +39,10 @@ final class WebRTCPreviewPeer: PreviewPeer {
         self.events = events
         let observer = Observer(continuation: continuation)
         self.observer = observer
+        let (frames, frameContinuation) = AsyncStream.makeStream(of: UIImage.self)
+        self.frames = frames
+        let frameRenderer = FrameRenderer(continuation: frameContinuation)
+        self.frameRenderer = frameRenderer
 
         let configuration = RTCConfiguration()
         configuration.iceServers = iceServers.map {
@@ -51,6 +57,7 @@ final class WebRTCPreviewPeer: PreviewPeer {
         connection = made
         guard let connection = made else {
             continuation.yield(.state(.failed))
+            frameContinuation.finish()
             return
         }
 
@@ -70,6 +77,7 @@ final class WebRTCPreviewPeer: PreviewPeer {
         }
         if let track = videoTransceiver?.receiver.track as? RTCVideoTrack {
             picture = .video(PreviewVideoTrack(track: track))
+            track.add(frameRenderer)
         }
     }
 
@@ -106,6 +114,10 @@ final class WebRTCPreviewPeer: PreviewPeer {
     }
 
     func close() {
+        if case .video(let video) = picture {
+            video.track.remove(frameRenderer)
+        }
+        frameRenderer.finish()
         for channel in channels { channel.close() }
         channels = []
         connection?.close()
@@ -124,6 +136,38 @@ final class WebRTCPreviewPeer: PreviewPeer {
             } else {
                 connection.setRemoteDescription(description, completionHandler: done)
             }
+        }
+    }
+
+    /// Draws the blurred backdrop from the stream: it decodes a frame into an image a few times a second, off the
+    /// main thread. The preview's player draws the track itself at full frame rate.
+    private final class FrameRenderer: NSObject, RTCVideoRenderer, @unchecked Sendable {
+        private let continuation: AsyncStream<UIImage>.Continuation
+        private let lock = NSLock()
+        private var lastFrame: TimeInterval = 0
+        /// The background stream is 4 frames a second; more would only cost decoding for a picture under a blur.
+        private let interval: TimeInterval = 0.25
+
+        init(continuation: AsyncStream<UIImage>.Continuation) {
+            self.continuation = continuation
+        }
+
+        func finish() { continuation.finish() }
+
+        func setSize(_ size: CGSize) {}
+
+        func renderFrame(_ frame: RTCVideoFrame?) {
+            guard let frame else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            lock.lock()
+            guard now - lastFrame >= interval else {
+                lock.unlock()
+                return
+            }
+            lastFrame = now
+            lock.unlock()
+            guard let image = PreviewFrameImage.make(from: frame) else { return }
+            continuation.yield(image)
         }
     }
 
@@ -170,6 +214,71 @@ enum PreviewPeerError: LocalizedError {
 
     var errorDescription: String? {
         String(localized: "The phone couldn’t start a stream.")
+    }
+}
+
+/// Turns a decoded frame into a small `UIImage` for the shared backdrop picture. The frame is sampled down to at
+/// most ``maxDimension`` pixels on its longer side, which the blur hides, and its I420 YUV is converted to RGB.
+enum PreviewFrameImage {
+    static let maxDimension = 640
+
+    nonisolated static func make(from frame: RTCVideoFrame) -> UIImage? {
+        let source = frame.buffer.toI420()
+        let width = Int(source.width)
+        let height = Int(source.height)
+        guard width > 0, height > 0 else { return nil }
+        let step = max(1, Int((Double(max(width, height)) / Double(maxDimension)).rounded(.up)))
+        let outputWidth = (width + step - 1) / step
+        let outputHeight = (height + step - 1) / step
+        let dataY = source.dataY
+        let dataU = source.dataU
+        let dataV = source.dataV
+        let strideY = Int(source.strideY)
+        let strideU = Int(source.strideU)
+        let strideV = Int(source.strideV)
+        let chromaWidth = max(1, Int(source.chromaWidth))
+        let chromaHeight = max(1, Int(source.chromaHeight))
+        var pixels = [UInt8](repeating: 255, count: outputWidth * outputHeight * 4)
+        withExtendedLifetime(source) {
+            pixels.withUnsafeMutableBytes { raw in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                for outY in 0..<outputHeight {
+                    let y = min(outY * step, height - 1)
+                    let cy = min(y / 2, chromaHeight - 1)
+                    for outX in 0..<outputWidth {
+                        let x = min(outX * step, width - 1)
+                        let cx = min(x / 2, chromaWidth - 1)
+                        let luma = Int(dataY[y * strideY + x]) - 16
+                        let cb = Int(dataU[cy * strideU + cx]) - 128
+                        let cr = Int(dataV[cy * strideV + cx]) - 128
+                        let r = (298 * luma + 409 * cr + 128) >> 8
+                        let g = (298 * luma - 100 * cb - 208 * cr + 128) >> 8
+                        let b = (298 * luma + 516 * cb + 128) >> 8
+                        let offset = (outY * outputWidth + outX) * 4
+                        bytes[offset] = UInt8(clamping: r)
+                        bytes[offset + 1] = UInt8(clamping: g)
+                        bytes[offset + 2] = UInt8(clamping: b)
+                    }
+                }
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let image = CGImage(
+                  width: outputWidth, height: outputHeight, bitsPerComponent: 8, bitsPerPixel: 32,
+                  bytesPerRow: outputWidth * 4, space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { return nil }
+        return UIImage(cgImage: image, scale: 1, orientation: orientation(for: frame.rotation))
+    }
+
+    private nonisolated static func orientation(for rotation: RTCVideoRotation) -> UIImage.Orientation {
+        switch rotation.rawValue {
+        case 90: .right
+        case 180: .down
+        case 270: .left
+        default: .up
+        }
     }
 }
 
