@@ -269,7 +269,19 @@ extension FakeAgentSource {
                       options: ["Upbeat", "Calm", "Cinematic"])
             .questionResolved("q-1")
             .tool("call-6", "WebSearch", output: "Found 12 royalty-free cinematic tracks")
-            .message("Here are three cinematic tracks that fit 18 seconds. I'll place the first one if that works.")
+            .message("""
+                Here are three cinematic tracks that fit 18 seconds:
+
+                | Track | Mood | Length |
+                | --- | --- | ---: |
+                | Paper Lanterns | Calm | 0:18 |
+                | First Light | Upbeat | 0:18 |
+                | End Credits | Cinematic | 0:18 |
+
+                - [x] Found three tracks that fit 18 seconds
+                - [ ] Pick the outro track
+                - [ ] Place it on the timeline
+                """)
             .completed()
 
         // Kyoto Travel Vlog: a question waiting for the user.
