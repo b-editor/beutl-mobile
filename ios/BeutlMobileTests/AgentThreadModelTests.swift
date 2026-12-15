@@ -615,6 +615,34 @@ struct AgentThreadModelTests {
         ], isRunning: true)
         #expect(Self.tools(timeline).first?.status == .cancelled)
     }
+
+    @Test func keepsImageOutputsInTheToolCallForItsDetail() {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        let image = RemoteToolOutputPart(type: "image", mimeType: "image/png", data: png)
+        let caption = RemoteToolOutputPart(type: "text", text: "Rendered frame 0:14")
+        let turn = Self.turn("t1").user("go").toolStarted("c1", "mcp__beutl__export_frame")
+            .toolCompleted("c1", outputs: [image, caption]).completed()
+        let timeline = AgentTimeline.build([AgentTurn(turnId: "t1", events: Self.entries(turn))], isRunning: false)
+        let call = Self.tools(timeline).first { $0.toolCallId == "c1" }
+        #expect(call?.outputs == [image, caption])
+        #expect(call?.hasImageOutput == true)
+        #expect(call?.output == "Rendered frame 0:14")
+        #expect(call?.canExpand == true)
+        #expect(call?.canGroup == false)
+        #expect(call?.symbol == "photo")
+    }
+
+    @Test func decodesToolOutputImagesAndReportsMissingDataAsUnavailable() throws {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        let image = ToolOutputImage.decode(
+            RemoteToolOutputPart(type: "image", mimeType: "image/png", data: png))
+        #expect(image != nil)
+        // A cut output leaves the binary out: there is no image to draw, so the detail can say it is unavailable.
+        #expect(ToolOutputImage.decode(RemoteToolOutputPart(type: "image", mimeType: "image/png")) == nil)
+        #expect(ToolOutputImage.decode(RemoteToolOutputPart(type: "image", data: "not base64")) == nil)
+        #expect(ToolOutputImage.decode(RemoteToolOutputPart(type: "text", text: png)) == nil)
+        #expect(ToolOutputImage.decode(RemoteToolOutputPart(type: "image", data: png)) != nil)
+    }
 }
 
 @MainActor

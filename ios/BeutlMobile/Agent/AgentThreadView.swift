@@ -10,7 +10,7 @@ struct AgentThreadView: View {
     /// The provider the thread runs on, from the project's threads, for the model control's mark.
     var threadProviderId: String?
     /// Disclosure rows the user opened (finished turns, thoughts, tool calls, groups).
-    @State private var expanded: Set<String> = []
+    @State private var expanded: Set<String> = FakeData.expandedRows
     /// Where the transcript is scrolled, so it can be put back on its end.
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var follow = TranscriptFollow()

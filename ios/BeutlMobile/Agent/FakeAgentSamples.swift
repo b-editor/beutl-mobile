@@ -65,8 +65,13 @@ final class FakeTurn {
 
     @discardableResult
     func toolCompleted(_ id: String, output: String, status: String = "completed") -> Self {
+        toolCompleted(id, outputs: [RemoteToolOutputPart(type: "text", text: output)], status: status)
+    }
+
+    @discardableResult
+    func toolCompleted(_ id: String, outputs: [RemoteToolOutputPart], status: String = "completed") -> Self {
         events.append(.toolCallCompleted(AgentToolCallCompleted(
-            toolCallId: id, status: status, outputs: [RemoteToolOutputPart(type: "text", text: output)],
+            toolCallId: id, status: status, outputs: outputs,
             threadId: threadId, turnId: turnId, timestamp: stamp())))
         return self
     }
@@ -164,6 +169,31 @@ extension FakeAgentSource {
         ],
         defaultProviderId: "claude", defaultPermissionMode: .supervised)
 
+    /// A small title-card still the fake `export_frame` call returns, for the tool detail's image output.
+    static let sampleFramePNG = [
+        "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",
+        "TkSuQmCC",
+    ].joined()
+
     /// Threads like the ones a desktop's agents leave, for the projects of ``FakeProjectListSource/sample(now:)``.
     static func sample(now: Date = .now, historyDelay: Duration = .zero, maxPageEvents: Int = .max) -> FakeAgentSource {
         func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
@@ -211,6 +241,12 @@ extension FakeAgentSource {
         let grade = FakeTurn(threadId: gradeThread, turnId: "t-grade-1", at: ago(52))
         grade.user("The B-roll looks flat next to the interview. Can you match it?")
             .tool("call-5", "mcp__beutl__get_effects", output: "3 clips on layer 4 have no color effects")
+            .toolStarted("call-grade-frame", "mcp__beutl__export_frame",
+                         input: .object(["scene": "Main", "time": .string("00:00:12.00")]))
+            .toolCompleted("call-grade-frame", outputs: [
+                RemoteToolOutputPart(type: "image", mimeType: "image/png", data: sampleFramePNG),
+                RemoteToolOutputPart(type: "text", text: "Rendered frame 0:00:12.00 to output/graded-frame.png"),
+            ])
             .message("""
                 I added a **Color Grading** effect to the three B-roll clips and matched them to the interview:
 

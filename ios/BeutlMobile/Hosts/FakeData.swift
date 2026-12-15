@@ -26,6 +26,13 @@ enum FakeData {
         return min(1, max(0, UserDefaults.standard.double(forKey: "BeutlFakeProgress")))
     }
 
+    /// Disclosure rows to open at launch, such as `work/t/0,tool/t/call` (`BeutlFakeExpand`), for screenshots.
+    static var expandedRows: Set<String> {
+        guard scenario != nil, let value = UserDefaults.standard.string(forKey: "BeutlFakeExpand"), !value.isEmpty
+        else { return [] }
+        return Set(value.split(separator: ",").map(String.init))
+    }
+
     static var openRoute: (project: String, thread: String?)? {
         guard scenario != nil, let value = UserDefaults.standard.string(forKey: "BeutlFakeOpen"), !value.isEmpty
         else { return nil }

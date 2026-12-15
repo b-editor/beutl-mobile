@@ -145,7 +145,10 @@ struct AgentToolCall: Equatable, Sendable {
     var status: Status
     var input: String?
     var output: String?
-    var hasImageOutput = false
+    /// The outputs of the completed call: text, URIs and small images. A cut call fetches the whole from
+    /// `threads/toolOutput` when its detail is opened.
+    var outputs: [RemoteToolOutputPart] = []
+    var hasImageOutput: Bool { outputs.contains { $0.type == "image" } }
     var isBackgroundWork = false
     /// The event was cut to fit a message; `threads/toolOutput` has the rest.
     var isCut = false
@@ -197,7 +200,7 @@ struct AgentToolCall: Equatable, Sendable {
         return "wrench.adjustable"
     }
 
-    var canExpand: Bool { input?.isEmpty == false || output?.isEmpty == false || isCut }
+    var canExpand: Bool { input?.isEmpty == false || output?.isEmpty == false || !outputs.isEmpty || isCut }
 }
 
 struct AgentToolGroup: Equatable, Sendable {
@@ -570,13 +573,11 @@ extension AgentTimeline {
                 let id = tool(completed.toolCallId, turn: turn)
                 tools[id]?.0.status = AgentToolCall.Status(rawValue: completed.status) ?? .completed
                 if entry.isCut == true { tools[id]?.0.isCut = true }
+                let outputs = completed.outputs ?? []
+                tools[id]?.0.outputs = outputs
                 var texts: [String] = []
-                for output in completed.outputs ?? [] {
-                    if output.type == "image" {
-                        tools[id]?.0.hasImageOutput = true
-                    } else if let value = output.text ?? output.uri, !value.isEmpty {
-                        texts.append(value)
-                    }
+                for output in outputs where output.type != "image" {
+                    if let value = output.text ?? output.uri, !value.isEmpty { texts.append(value) }
                 }
                 if !texts.isEmpty { tools[id]?.0.output = texts.joined(separator: "\n") }
 
