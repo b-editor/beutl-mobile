@@ -359,8 +359,13 @@ private struct ToolCallRow: View {
     @ViewBuilder
     private var detail: some View {
         let input = whole?.input.flatMap(AgentTimeline.readable) ?? call.input
-        let wholeOutput = whole.map { $0.outputs.compactMap { $0.text ?? $0.uri }.joined(separator: "\n") }
-        let output = wholeOutput?.isEmpty == false ? wholeOutput : call.output
+        let parts = whole?.outputs ?? call.outputs
+        let images = parts.filter { $0.type == "image" }
+        let texts = parts.compactMap { part -> String? in
+            guard part.type != "image", let value = part.text ?? part.uri, !value.isEmpty else { return nil }
+            return value
+        }
+        let output = texts.isEmpty ? call.output : texts.joined(separator: "\n")
         VStack(alignment: .leading, spacing: 6) {
             if let input, !input.isEmpty {
                 Text(input)
@@ -371,12 +376,17 @@ private struct ToolCallRow: View {
             }
             if call.isCut, whole == nil, !loadFailed {
                 Text("Loading output…").font(.caption).foregroundStyle(AgentPalette.muted)
-            } else if let output, !output.isEmpty {
-                Text(output)
-                    .font(.caption.monospaced())
-                    .lineSpacing(3)
-                    .foregroundStyle(AgentPalette.muted)
-                    .textSelection(.enabled)
+            } else if !images.isEmpty || output?.isEmpty == false {
+                ForEach(Array(images.enumerated()), id: \.offset) { _, part in
+                    imageOutput(part)
+                }
+                if let output, !output.isEmpty {
+                    Text(output)
+                        .font(.caption.monospaced())
+                        .lineSpacing(3)
+                        .foregroundStyle(AgentPalette.muted)
+                        .textSelection(.enabled)
+                }
             } else if !call.isInProgress {
                 Text(loadFailed ? "Output is no longer available." : "No output.")
                     .font(.caption)
@@ -403,6 +413,33 @@ private struct ToolCallRow: View {
                 loadFailed = !Task.isCancelled
             }
         }
+    }
+
+    @ViewBuilder
+    private func imageOutput(_ part: RemoteToolOutputPart) -> some View {
+        if let image = ToolOutputImage.decode(part) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: 320, maxHeight: 160, alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityLabel("Tool output image")
+        } else {
+            Text("Image preview unavailable.")
+                .font(.caption)
+                .foregroundStyle(AgentPalette.muted)
+        }
+    }
+}
+
+/// Decodes a tool output's image part. The desktop leaves the base64 data out of long outputs (`isComplete: false`);
+/// an image without usable data is shown as unavailable.
+enum ToolOutputImage {
+    static func decode(_ part: RemoteToolOutputPart) -> UIImage? {
+        guard part.type == "image", let data = part.data, !data.isEmpty,
+              let decoded = Data(base64Encoded: data, options: [.ignoreUnknownCharacters])
+        else { return nil }
+        return UIImage(data: decoded)
     }
 }
 
