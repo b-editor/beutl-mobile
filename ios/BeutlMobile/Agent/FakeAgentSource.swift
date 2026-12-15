@@ -54,6 +54,9 @@ actor FakeAgentSource: AgentSource {
     /// Tool calls whose completion entry a history page or subscription delivers cut, as the desktop cuts large ones.
     private var cutToolCalls: Set<String> = []
     private var nextToolOutputError: (any Error)?
+    private var truncatesToolOutput = false
+    private var isHoldingReplies = false
+    private var heldReplies: [CheckedContinuation<Void, Never>] = []
 
     init(projects: [RemoteProject] = [], threads: [String: [Thread]] = [:],
          providers: RemoteAgentProviders = FakeAgentSource.sampleProviders, historyDelay: Duration = .zero,
@@ -152,6 +155,14 @@ actor FakeAgentSource: AgentSource {
             }
         }
         guard found else { throw RemoteRPCError(code: -32016, message: "The tool call is not in the thread.") }
+        if truncatesToolOutput {
+            let shortened = outputs.map { part in
+                RemoteToolOutputPart(
+                    type: part.type, text: part.text.map { String($0.prefix(20)) },
+                    mimeType: part.mimeType, data: nil, uri: part.uri)
+            }
+            return RemoteToolOutput(outputs: shortened, isComplete: false, input: input)
+        }
         return RemoteToolOutput(outputs: outputs, isComplete: true, input: input)
     }
 
@@ -260,6 +271,9 @@ actor FakeAgentSource: AgentSource {
                 timestamp: Date.now.formatted(.iso8601))
             send([.uiSurfaceStateChanged(event)], projectId: projectId, threadId: threadId)
         }
+        if isHoldingReplies {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in heldReplies.append(continuation) }
+        }
     }
 
     // MARK: Driving the fake
@@ -327,6 +341,23 @@ actor FakeAgentSource: AgentSource {
     /// The next `threads/toolOutput` call throws `error`.
     func failNextToolOutput(_ error: any Error) {
         nextToolOutputError = error
+    }
+
+    /// `threads/toolOutput` returns shortened text with `isComplete: false`.
+    func truncateToolOutput(_ value: Bool) {
+        truncatesToolOutput = value
+    }
+
+    /// Surface responses wait after emitting their events, until ``releaseReplies()``, as a slow reply over the relay.
+    func holdReplies() {
+        isHoldingReplies = true
+    }
+
+    func releaseReplies() {
+        isHoldingReplies = false
+        let held = heldReplies
+        heldReplies = []
+        for continuation in held { continuation.resume() }
     }
 
     private func cutEntries(_ entries: [RemoteTimelineEntry]) -> [RemoteTimelineEntry] {

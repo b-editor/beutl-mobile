@@ -270,6 +270,16 @@ struct AgentUiSurfaceTests {
             #"{"surfaceId":"x","title":"X","body":{"kind":"text","text":"Hi"}}"#)
         #expect(noVersion.surface == nil)
         #expect(!noVersion.hasPayload)
+
+        let directNewer = AgentUiSurface.decodeToolOutput(
+            #"{"surfaceId":"x","title":"X","version":2,"body":{"kind":"text","text":"Hi"}}"#)
+        #expect(directNewer.surface == nil)
+        #expect(directNewer.hasPayload)
+
+        let hugeDuration = AgentUiSurface.decodeToolOutput(Self.envelope(
+            #"{"surfaceId":"x","title":"X","version":1,"body":{"kind":"form","fields":[{"type":"duration","id":"d","label":"D","default":1e18}]}}"#))
+        #expect(hugeDuration.surface == nil)
+        #expect(hugeDuration.hasPayload)
     }
 
     // MARK: Timeline
@@ -452,7 +462,7 @@ struct AgentUiSurfaceTests {
         #expect(prompt.contains("My answers to “Title card style”:"))
         #expect(prompt.contains("- Timing: 1.6 s"))
         #expect(prompt.contains("- Size: 72 pt"))
-        #expect(prompt.contains("- Fade: 00:00:15"))
+        #expect(prompt.contains("- Fade: 00:00:00:15"))
         #expect(prompt.contains("- Shadow: On"))
         #expect(prompt.contains("```json"))
         #expect(prompt.contains(#""timing""#))
@@ -463,7 +473,7 @@ struct AgentUiSurfaceTests {
         #expect(AgentUiFormAnswers.format(field: form.fields[2], values: json, frameRate: PreviewFrameRate("30/1"))
             == "#FF2563EB")
         #expect(AgentUiFormAnswers.format(field: form.fields[4], values: json, frameRate: PreviewFrameRate("30/1"))
-            == "00:00:15")
+            == "00:00:00:15")
         #expect(AgentUiFormAnswers.format(field: form.fields[6], values: json, frameRate: PreviewFrameRate("30/1"))
             == "On")
         #expect(AgentUiFormAnswers.format(
@@ -504,6 +514,36 @@ struct AgentUiSurfaceTests {
             answer: AgentSurfaceAnswer(
                 toolCallId: "call-1", surfaceId: "style", surfaceTurnId: "t1", optionId: "bold",
                 prompt: "Apply option “Bold centered” (id: bold) from “Title card style”.")))
+
+        // A desktop choice made while the phone's reply is in flight survives the late reply.
+        let slowSource = Self.styleSource()
+        let slowModel = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: slowSource)
+        let slowTask = await Self.run(slowModel) { Self.card(slowModel) != nil }
+        defer { slowTask.cancel() }
+        let slowCard = try #require(Self.card(slowModel))
+        await slowSource.holdReplies()
+        let sending = Task {
+            await slowModel.applySurfaceOption(
+                slowCard,
+                option: AgentUiOption(
+                    id: "copy", title: "Copy choice", image: "",
+                    action: .copy(label: "Copy", text: "copy text", primary: false)),
+                surfaceTitle: "Title card style")
+        }
+        await Self.waitUntil {
+            slowModel.isResponding(to: slowCard)
+                && Self.card(slowModel)?.chosenOptionId(in: Self.options(in: slowCard)) == "copy"
+        }
+        await slowSource.send([.uiSurfaceStateChanged(AgentUiSurfaceStateChanged(
+            surfaceTurnId: "t1", toolCallId: "call-1", surfaceId: "style", selectedOptionId: "link",
+            threadId: Self.thread, timestamp: Self.start.formatted(.iso8601)))],
+            projectId: Self.project, threadId: Self.thread)
+        await Self.waitUntil {
+            Self.card(slowModel)?.chosenOptionId(in: Self.options(in: slowCard)) == "link"
+        }
+        await slowSource.releaseReplies()
+        #expect(await sending.value)
+        #expect(Self.card(slowModel)?.chosenOptionId(in: Self.options(in: slowCard)) == "link")
     }
 
     @Test func applyingAnOptionRunsItsOwnPromptLinkOrCopy() async throws {
@@ -618,6 +658,20 @@ struct AgentUiSurfaceTests {
         await Self.waitUntil { Self.card(model)?.surface != nil }
         #expect(Self.card(model)?.surface?.title == "Title card style")
         #expect(Self.card(model)?.surfaceId == "style")
+
+        // A shortened, incomplete tool output keeps an unavailable row instead of dropping the card.
+        let truncatedSource = Self.styleSource()
+        await truncatedSource.setCutToolCalls(["call-1"])
+        await truncatedSource.truncateToolOutput(true)
+        let truncatedModel = AgentThreadModel(
+            projectId: Self.project, threadId: Self.thread, source: truncatedSource)
+        let truncatedTask = await Self.run(truncatedModel) { Self.card(truncatedModel)?.needsFetch == true }
+        defer { truncatedTask.cancel() }
+        let truncatedCard = try #require(Self.card(truncatedModel))
+        await truncatedModel.loadSurface(truncatedCard)
+        await Self.waitUntil { Self.card(truncatedModel)?.surface != nil }
+        #expect(Self.card(truncatedModel)?.surface == .unavailable)
+        #expect(Self.card(truncatedModel)?.needsFetch == false)
     }
 
     @Test func aRefusedOptionAnswerCameFromACardOnAnotherSurface() async throws {

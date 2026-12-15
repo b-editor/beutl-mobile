@@ -46,7 +46,8 @@ final class AgentThreadModel {
     @ObservationIgnored private var surfaceFetches: [String: AgentSurfaceFetchResult] = [:]
     /// Card keys whose cut output fetch failed or is still under way, so the timeline can show a retry or loading row.
     @ObservationIgnored private var surfaceFetchErrors: Set<String> = []
-    @ObservationIgnored private var loadingSurfaces: Set<String> = []
+    /// Counts state events received per card, so a late response does not override a newer desktop choice.
+    @ObservationIgnored private var surfaceStateVersions: [String: Int] = [:]
     /// Choices and form results this phone sent, shown before their state events arrive.
     @ObservationIgnored private var localSurfaceStates: [String: AgentSurfaceLocalState] = [:]
     /// Cards with a response on its way to the desktop.
@@ -120,8 +121,10 @@ final class AgentThreadModel {
                     queuedMessages = max(queuedMessages - 1, 0)
                 case .turnCompleted, .turnFailed, .turnCancelled: isRunning = false
                 case .uiSurfaceStateChanged(let state):
-                    localSurfaceStates[AgentSurfaceCard.key(
-                        turnId: state.surfaceTurnId, toolCallId: state.toolCallId)] = nil
+                    let key = AgentSurfaceCard.key(
+                        turnId: state.surfaceTurnId, toolCallId: state.toolCallId)
+                    localSurfaceStates[key] = nil
+                    surfaceStateVersions[key, default: 0] += 1
                 default: break
                 }
             }
@@ -194,17 +197,17 @@ final class AgentThreadModel {
     /// this runs and a retry when it fails.
     func loadSurface(_ card: AgentSurfaceCard) async {
         let key = card.stateKey
-        guard surfaceFetches[key] == nil, !loadingSurfaces.contains(key) else { return }
-        loadingSurfaces.insert(key)
+        guard surfaceFetches[key] == nil else { return }
         surfaceFetchErrors.remove(key)
-        defer { loadingSurfaces.remove(key) }
         do {
             let output = try await source.toolOutput(
                 projectId: projectId, threadId: threadId, toolCallId: card.toolCallId)
+            guard surfaceFetches[key] == nil else { return }
             let (surface, hasPayload) = AgentUiSurface.decodeToolOutput(output)
             if let surface {
                 surfaceFetches[key] = .surface(surface)
-            } else if hasPayload {
+            } else if hasPayload || !output.isComplete {
+                // An incomplete output can stop inside the JSON; keep the unavailable row instead of dropping it.
                 surfaceFetches[key] = .unavailable
             } else {
                 surfaceFetches[key] = .noPayload
@@ -336,12 +339,13 @@ final class AgentThreadModel {
             toolCallId: card.toolCallId, surfaceId: surfaceId, surfaceTurnId: card.turnId, optionId: optionId,
             formValues: formSkipped == true ? nil : formValues, formSkipped: formSkipped, prompt: prompt,
             navigateUri: navigateUri)
+        let stateVersion = surfaceStateVersions[card.stateKey, default: 0]
         respondingSurfaceKeys.insert(card.stateKey)
         defer { respondingSurfaceKeys.remove(card.stateKey) }
         do {
             try await source.respondSurface(projectId: projectId, threadId: threadId, answer: answer)
             actionError = nil
-            if hasState {
+            if hasState, surfaceStateVersions[card.stateKey, default: 0] == stateVersion {
                 var state = localSurfaceStates[card.stateKey] ?? AgentSurfaceLocalState()
                 if let optionId { state.choose(optionId) }
                 if state.formResult == nil, formSkipped == true || formValues != nil {

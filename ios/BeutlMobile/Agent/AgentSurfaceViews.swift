@@ -1176,7 +1176,7 @@ private struct AgentSurfaceFormView: View {
                 result[field.id] = .palette(Array(colors.prefix(max(0, maxColors))))
             case .duration(let defaultValue, _, _):
                 let text = defaultValue.map {
-                    PreviewTimecode.format($0, rate: frameRate, showsHours: false)
+                    PreviewTimecode.format($0, rate: frameRate, showsHours: true)
                 } ?? ""
                 result[field.id] = .duration(text)
             case .font(let options, let defaultValue):
@@ -1366,7 +1366,7 @@ private struct AgentSurfaceFormView: View {
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty { return (nil, nil) }
             if let defaultValue,
-               text == PreviewTimecode.format(defaultValue, rate: frameRate, showsHours: false)
+               text == PreviewTimecode.format(defaultValue, rate: frameRate, showsHours: true)
             {
                 return (.number(defaultValue), nil)
             }
@@ -1376,8 +1376,8 @@ private struct AgentSurfaceFormView: View {
             let lower = min ?? 0
             let upper = max ?? 86400
             guard seconds >= lower, seconds <= upper else {
-                let from = PreviewTimecode.format(lower, rate: frameRate, showsHours: false)
-                let to = PreviewTimecode.format(upper, rate: frameRate, showsHours: false)
+                let from = PreviewTimecode.format(lower, rate: frameRate, showsHours: true)
+                let to = PreviewTimecode.format(upper, rate: frameRate, showsHours: true)
                 return (nil, String(localized: "Enter a time from \(from) to \(to)."))
             }
             return (.number(seconds), nil)

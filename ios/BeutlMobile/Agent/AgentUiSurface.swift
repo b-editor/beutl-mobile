@@ -183,9 +183,11 @@ extension AgentUiSurface {
 
         let hasEnvelope = object["uiVersion"] != nil || object["surface"] != nil
         if !hasEnvelope {
-            // A direct payload: the persisted surface itself.
-            guard let surface = try? decodeSurface(.object(object)) else { return (nil, false) }
-            return (surface, true)
+            // A direct payload: the persisted surface itself. A surface whose version or content this build cannot
+            // read still keeps its unavailable row instead of vanishing; unrelated output has no payload.
+            if let surface = try? decodeSurface(.object(object)) { return (surface, true) }
+            let looksLikeSurface = object["surfaceId"] != nil && object["version"] != nil
+            return (nil, looksLikeSurface)
         }
         if let version = object["uiVersion"], version.jsonInt != 1 { return (nil, true) }
         guard let surfaceValue = object["surface"], let surface = try? decodeSurface(surfaceValue)
@@ -355,11 +357,25 @@ extension AgentUiSurface {
             }
             kind = .choice(options: options, multiple: object["multiple"]?.jsonBool ?? false, defaultValues: defaults)
         case "number":
-            guard let min = object["min"]?.jsonDouble, let max = object["max"]?.jsonDouble, min <= max
+            let limit = 1_000_000_000.0
+            guard let min = object["min"]?.jsonDouble, let max = object["max"]?.jsonDouble,
+                  min.isFinite, max.isFinite, abs(min) <= limit, abs(max) <= limit, min < max
             else { throw AgentUiSurfaceError.invalid }
-            kind = .number(
-                min: min, max: max, step: object["step"]?.jsonDouble, unit: object["unit"]?.jsonString,
-                defaultValue: object["default"]?.jsonDouble)
+            let step = object["step"]?.jsonDouble
+            if let step {
+                guard step.isFinite, step > 0, step <= max - min else { throw AgentUiSurfaceError.invalid }
+            }
+            let defaultValue = object["default"]?.jsonDouble
+            if let defaultValue {
+                guard defaultValue.isFinite, defaultValue >= min, defaultValue <= max
+                else { throw AgentUiSurfaceError.invalid }
+            }
+            let unit = object["unit"]?.jsonString
+            if let unit {
+                guard !unit.trimmingCharacters(in: .whitespaces).isEmpty, unit.count <= 16
+                else { throw AgentUiSurfaceError.invalid }
+            }
+            kind = .number(min: min, max: max, step: step, unit: unit, defaultValue: defaultValue)
         case "color":
             kind = .color(defaultValue: object["default"]?.jsonString)
         case "palette":
@@ -367,9 +383,21 @@ extension AgentUiSurface {
                 defaultValues: object["default"]?.jsonArray?.compactMap(\.jsonString) ?? [],
                 maxColors: min(max(object["maxColors"]?.jsonInt ?? 5, 1), 12))
         case "duration":
-            kind = .duration(
-                defaultValue: object["default"]?.jsonDouble, min: object["min"]?.jsonDouble,
-                max: object["max"]?.jsonDouble)
+            let defaultValue = object["default"]?.jsonDouble
+            let min = object["min"]?.jsonDouble
+            let max = object["max"]?.jsonDouble
+            func isSeconds(_ value: Double?) -> Bool {
+                guard let value else { return true }
+                return value.isFinite && value >= 0 && value <= 86400
+            }
+            guard isSeconds(min), isSeconds(max), isSeconds(defaultValue) else {
+                throw AgentUiSurfaceError.invalid
+            }
+            if let min, let max, min >= max { throw AgentUiSurfaceError.invalid }
+            if let defaultValue, defaultValue < (min ?? 0) || defaultValue > (max ?? .greatestFiniteMagnitude) {
+                throw AgentUiSurfaceError.invalid
+            }
+            kind = .duration(defaultValue: defaultValue, min: min, max: max)
         case "font":
             let options = object["options"]?.jsonArray?.compactMap(\.jsonString) ?? []
             guard options.count >= 2, options.count <= 12 else { throw AgentUiSurfaceError.invalid }
@@ -530,8 +558,9 @@ enum AgentUiFormAnswers {
             let values = items.compactMap(\.jsonString)
             return values.isEmpty ? nil : values.joined(separator: ", ")
         case (.duration, let number):
-            guard let seconds = number.jsonDouble else { return nil }
-            return PreviewTimecode.format(seconds, rate: frameRate, showsHours: false)
+            guard let seconds = number.jsonDouble, seconds.isFinite, seconds >= 0, seconds <= 86400
+            else { return nil }
+            return PreviewTimecode.format(seconds, rate: frameRate, showsHours: true)
         case (.font, .string(let value)):
             return value
         case (.text, .string(let value)):
