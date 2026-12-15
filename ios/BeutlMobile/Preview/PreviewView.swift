@@ -6,6 +6,7 @@ import SwiftUI
 /// background.
 ///
 /// With the keyboard up, the composer rises with it and the timeline gives up its room; the player keeps its size.
+/// On a side-by-side layout the agent's own composer is beside it, so `showsComposer` is false there.
 ///
 /// The project screen keeps it laid out, inactive, beside the agent, so the swipe between them can slide it in and
 /// move the shared picture to the player's frame, which it reports through `onPlayerFrame`. Until
@@ -15,23 +16,28 @@ struct PreviewView<Composer: View>: View {
     var isActive = true
     /// How much of the live video shows over the shared picture.
     var liveOpacity = 1.0
+    /// Whether the bottom composer is shown; false beside the agent on iPad, which has its own composer.
+    var showsComposer = true
     /// Receives the player's frame in global coordinates whenever it moves.
     var onPlayerFrame: ((CGRect) -> Void)?
     private let composer: Composer
     @State private var isFullScreen = false
     /// The height left for the timeline overview.
     @State private var timelineRoom: CGFloat = 0
+    @State private var contentWidth: CGFloat = 0
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     init(
         model: PreviewModel, isActive: Bool = true, liveOpacity: Double = 1, startsFullScreen: Bool = false,
-        onPlayerFrame: ((CGRect) -> Void)? = nil, @ViewBuilder composer: () -> Composer
+        showsComposer: Bool = true, onPlayerFrame: ((CGRect) -> Void)? = nil,
+        @ViewBuilder composer: () -> Composer
     ) {
         self.model = model
         self.composer = composer()
         self.onPlayerFrame = onPlayerFrame
         self.isActive = isActive
         self.liveOpacity = liveOpacity
+        self.showsComposer = showsComposer
         _isFullScreen = State(initialValue: startsFullScreen)
     }
 
@@ -48,7 +54,7 @@ struct PreviewView<Composer: View>: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onPlayerFrame?($0) }
                 .layoutPriority(1)
             PreviewScrubber(model: model)
-            PreviewTransport(model: model) { isFullScreen = true }
+            PreviewTransport(model: model, compact: contentWidth > 0 && contentWidth < 360) { isFullScreen = true }
             PreviewActionError(model: model)
             // Room that can shrink to nothing, so the keyboard takes it from the timeline and not from the player. The
             // timeline fills it, and leaves it while it is too short for one row.
@@ -65,10 +71,13 @@ struct PreviewView<Composer: View>: View {
         }
         .animation(.easeOut(duration: 0.22), value: model.actionError)
         .animation(.easeOut(duration: 0.22), value: model.timeline?.scene)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            composer
-                .padding(.top, 10)
-                .padding(.bottom, 6)
+            if showsComposer {
+                composer
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+            }
         }
         .padding(.horizontal, sizeClass == .regular ? 20 : 12)
         .padding(.top, 6)
@@ -223,57 +232,87 @@ struct PreviewScrubber: View {
 /// Resolution, frame step, play and pause, and full screen.
 struct PreviewTransport: View {
     let model: PreviewModel
+    /// Lays the controls out in two rows when the pane is too narrow for the resolution and full screen buttons at
+    /// the ends of the playback buttons, as in the iPad split view's preview pane.
+    var compact = false
     /// Nil hides the full screen button, as in full screen.
     var onFullScreen: (() -> Void)?
     var showsResolution = true
 
     var body: some View {
-        HStack(spacing: 8) {
-            if showsResolution { PreviewResolutionMenu(model: model) }
-            Spacer(minLength: 0)
-            if let onFullScreen {
-                Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", action: onFullScreen)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
-            }
-        }
-        // The row's height is the play button's, also when nothing sits at its ends, as in full screen.
-        .frame(minHeight: 52)
-        .overlay {
-            HStack(spacing: 14) {
-                Button("Previous Frame", systemImage: "backward.frame.fill") {
-                    Task { await model.step(by: -1) }
+        Group {
+            if compact {
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        if showsResolution { PreviewResolutionMenu(model: model) }
+                        Spacer(minLength: 0)
+                        fullScreenButton
+                    }
+                    playbackButtons
+                        .frame(maxWidth: .infinity)
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .buttonRepeatBehavior(.enabled)
-
-                Button(model.isPlaying ? "Pause" : "Play", systemImage: model.isPlaying ? "pause.fill" : "play.fill") {
-                    Task { await model.togglePlay() }
+            } else {
+                HStack(spacing: 8) {
+                    if showsResolution { PreviewResolutionMenu(model: model) }
+                    Spacer(minLength: 0)
+                    fullScreenButton
                 }
-                .labelStyle(.iconOnly)
-                .font(.title2)
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.circle)
-                .controlSize(.extraLarge)
-                .contentTransition(.symbolEffect(.replace))
-                .keyboardShortcut(.space, modifiers: [])
-
-                Button("Next Frame", systemImage: "forward.frame.fill") {
-                    Task { await model.step(by: 1) }
+                // The row's height is the play button's, also when nothing sits at its ends, as in full screen.
+                .frame(minHeight: 52)
+                .overlay {
+                    playbackButtons
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .buttonRepeatBehavior(.enabled)
             }
         }
         .disabled(model.playback == nil)
+    }
+
+    @ViewBuilder
+    private var fullScreenButton: some View {
+        if let onFullScreen {
+            Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", action: onFullScreen)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+                .accessibilityLabel("Full Screen")
+        }
+    }
+
+    private var playbackButtons: some View {
+        HStack(spacing: 14) {
+            Button("Previous Frame", systemImage: "backward.frame.fill") {
+                Task { await model.step(by: -1) }
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .buttonRepeatBehavior(.enabled)
+            .accessibilityLabel("Previous Frame")
+
+            Button(model.isPlaying ? "Pause" : "Play", systemImage: model.isPlaying ? "pause.fill" : "play.fill") {
+                Task { await model.togglePlay() }
+            }
+            .labelStyle(.iconOnly)
+            .font(.title2)
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.circle)
+            .controlSize(.extraLarge)
+            .contentTransition(.symbolEffect(.replace))
+            .keyboardShortcut(.space, modifiers: [])
+            .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
+
+            Button("Next Frame", systemImage: "forward.frame.fill") {
+                Task { await model.step(by: 1) }
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .buttonRepeatBehavior(.enabled)
+            .accessibilityLabel("Next Frame")
+        }
     }
 }
 

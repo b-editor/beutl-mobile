@@ -6,6 +6,23 @@ enum ProjectMode: String, Hashable, CaseIterable {
     case preview
 }
 
+/// How a project's screen is laid out for its size class, and the stream quality it asks for.
+enum AgentProjectLayout {
+    /// On iPad (regular width) the agent and the preview sit side by side, with no switching gesture.
+    static func isSplit(_ sizeClass: UserInterfaceSizeClass?) -> Bool {
+        sizeClass == .regular
+    }
+
+    /// The preview is shown in split layout, so the stream runs at full quality there.
+    static func usesFullPreviewQuality(isSplit: Bool, mode: ProjectMode) -> Bool {
+        isSplit || mode == .preview
+    }
+
+    static func previewQuality(isSplit: Bool, mode: ProjectMode) -> RemotePreviewQuality {
+        usesFullPreviewQuality(isSplit: isSplit, mode: mode) ? .full : .background
+    }
+}
+
 /// A project's screen: the agent (one of its threads over the project's picture) or the preview, switched by swiping
 /// or with the segmented control in the navigation bar. The project stays open on the desktop across both.
 ///
@@ -20,7 +37,9 @@ enum ProjectMode: String, Hashable, CaseIterable {
 ///
 /// On the agent, the navigation bar shows the thread's title; tapping it opens a menu of the project's threads and
 /// "New Thread", which switches the thread in place. On the preview, it shows the scene, and its menu the project's
-/// scenes.
+/// scenes. On iPad the agent and the preview sit side by side: the bar shows the thread's title and a combined menu
+/// of threads and scenes, the preview has no separate composer beside the agent's, and the stream runs at full
+/// quality for the visible preview.
 struct AgentProjectView: View {
     let project: RemoteProject
     @State private var model: AgentProjectModel
@@ -61,18 +80,23 @@ struct AgentProjectView: View {
         self.frozenProgress = frozenProgress
     }
 
+    private var isSplit: Bool { AgentProjectLayout.isSplit(sizeClass) }
+
     /// Whether the preview's stream should run: while the project is open and the app is in the foreground.
     private var previewRuns: Bool {
         scenePhase != .background && model.loadState == .loaded
+    }
+
+    /// The quality the preview's stream should ask for: full while the preview is visible (including the iPad split).
+    private var previewNeedsFullQuality: Bool {
+        AgentProjectLayout.usesFullPreviewQuality(isSplit: isSplit, mode: mode)
     }
 
     /// The screen the control shows as chosen: the one the transition is nearer.
     private var shownMode: ProjectMode { progress >= 0.5 ? .preview : .agent }
 
     var body: some View {
-        let values = ProjectSwitchTransition.values(
-            progress: progress, size: size, player: .zero, reduceMotion: reduceMotion)
-        ZStack {
+        Group {
             switch model.loadState {
             case .loading:
                 ProgressView()
@@ -89,32 +113,11 @@ struct AgentProjectView: View {
                     .buttonStyle(.glassProminent)
                 }
             case .loaded:
-                agentContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .offset(x: values.agentOffset)
-                    .opacity(values.agentOpacity)
-                    .allowsHitTesting(mode == .agent && swipeBase == nil)
-                    .accessibilityHidden(mode != .agent)
-                PreviewView(
-                    model: preview, isActive: mode == .preview, liveOpacity: values.liveOpacity,
-                    startsFullScreen: startsFullScreen,
-                    onPlayerFrame: { frame in
-                        // The frame moves with the slide; where it rests is the same at any progress.
-                        let rest = frame.offsetBy(dx: -values.previewOffset, dy: 0)
-                        if playerFrame.map({ !Self.isClose($0, rest) }) ?? true { playerFrame = rest }
-                    }
-                ) {
-                    // Sending switches to the agent with the same settle as the switch, to show the message and reply.
-                    PreviewAgentComposer(project: model) { settle(on: .agent) }
-                        .frame(maxWidth: sizeClass == .regular ? 960 : .infinity)
-                        .frame(maxWidth: .infinity)
+                if isSplit {
+                    splitLayout
+                } else {
+                    swipeLayout
                 }
-                    .id(ObjectIdentifier(preview))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .offset(x: values.previewOffset)
-                    .opacity(values.previewOpacity)
-                    .allowsHitTesting(mode == .preview && swipeBase == nil)
-                    .accessibilityHidden(mode != .preview)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -124,12 +127,14 @@ struct AgentProjectView: View {
         // The whole screen takes the swipe, empty space included, as the mock's does.
         .contentShape(Rectangle())
         .background {
-            AgentBackdropView(
-                source: backdrop, liveImage: preview.liveFrame, progress: progress, player: playerFrame,
-                reduceMotion: reduceMotion)
+            if !isSplit {
+                AgentBackdropView(
+                    source: backdrop, liveImage: preview.liveFrame, progress: progress, player: playerFrame,
+                    reduceMotion: reduceMotion)
+            }
         }
         .gesture(ProjectSwipeGesture(
-            from: mode, isEnabled: model.loadState == .loaded && frozenProgress == nil,
+            from: mode, isEnabled: !isSplit && model.loadState == .loaded && frozenProgress == nil,
             onBegan: { swipeBase = progress },
             onChanged: { translation in
                 guard let swipeBase else { return }
@@ -142,29 +147,35 @@ struct AgentProjectView: View {
                 settle(on: ProjectSwitchTransition.settledMode(progress: progress, velocity: velocity))
             }))
         .navigationTitle(title)
-        .navigationSubtitle(mode == .preview || model.selection != nil ? project.name : "")
+        .navigationSubtitle(isSplit || mode == .preview || model.selection != nil ? project.name : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarTitleMenu {
             if model.loadState == .loaded {
-                switch mode {
-                case .agent: threadMenu
-                case .preview: sceneMenu
+                if isSplit {
+                    splitMenu
+                } else {
+                    switch mode {
+                    case .agent: threadMenu
+                    case .preview: sceneMenu
+                    }
                 }
             }
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Picker("View", selection: Binding(get: { shownMode }, set: { settle(on: $0) })) {
-                    Text("Agent").tag(ProjectMode.agent)
-                    Text("Preview").tag(ProjectMode.preview)
+            if !isSplit {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Picker("View", selection: Binding(get: { shownMode }, set: { settle(on: $0) })) {
+                        Text("Agent").tag(ProjectMode.agent)
+                        Text("Preview").tag(ProjectMode.preview)
+                    }
+                    .pickerStyle(.segmented)
+                    .fixedSize()
                 }
-                .pickerStyle(.segmented)
-                .fixedSize()
+                // The segmented control is its own capsule; a glass one around it would double its edge.
+                .sharedBackgroundVisibility(.hidden)
             }
-            // The segmented control is its own capsule; a glass one around it would double its edge.
-            .sharedBackgroundVisibility(.hidden)
             // On a phone the bar has no room beside the switch: New Thread stays in the title menu.
-            if mode == .agent, sizeClass == .regular {
+            if isSplit {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("New Thread", systemImage: "square.and.pencil") { model.beginNewThread() }
@@ -179,9 +190,68 @@ struct AgentProjectView: View {
             guard previewRuns else { return }
             await preview.run()
         }
-        .onChange(of: mode) { _, mode in
-            Task { await preview.setQuality(mode == .preview ? .full : .background) }
+        .onChange(of: previewNeedsFullQuality, initial: true) { _, full in
+            Task { await preview.setQuality(full ? .full : .background) }
         }
+    }
+
+    /// The phone layout: one pane showing the agent or the preview, with the shared-picture transition.
+    private var swipeLayout: some View {
+        let values = ProjectSwitchTransition.values(
+            progress: progress, size: size, player: .zero, reduceMotion: reduceMotion)
+        return ZStack {
+            agentContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .offset(x: values.agentOffset)
+                .opacity(values.agentOpacity)
+                .allowsHitTesting(mode == .agent && swipeBase == nil)
+                .accessibilityHidden(mode != .agent)
+            PreviewView(
+                model: preview, isActive: mode == .preview, liveOpacity: values.liveOpacity,
+                startsFullScreen: startsFullScreen,
+                onPlayerFrame: { frame in
+                    // The frame moves with the slide; where it rests is the same at any progress.
+                    let rest = frame.offsetBy(dx: -values.previewOffset, dy: 0)
+                    if playerFrame.map({ !Self.isClose($0, rest) }) ?? true { playerFrame = rest }
+                }
+            ) {
+                // Sending switches to the agent with the same settle as the switch, to show the message and reply.
+                PreviewAgentComposer(project: model) { settle(on: .agent) }
+                    .frame(maxWidth: sizeClass == .regular ? 960 : .infinity)
+                    .frame(maxWidth: .infinity)
+            }
+                .id(ObjectIdentifier(preview))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .offset(x: values.previewOffset)
+                .opacity(values.previewOpacity)
+                .allowsHitTesting(mode == .preview && swipeBase == nil)
+                .accessibilityHidden(mode != .preview)
+        }
+    }
+
+    /// The iPad layout: the agent and the preview side by side, both live at once.
+    private var splitLayout: some View {
+        HStack(spacing: 0) {
+            agentContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    AgentBackdropView(
+                        source: backdrop, liveImage: preview.liveFrame, progress: 0, player: nil,
+                        reduceMotion: reduceMotion)
+                }
+                .clipped()
+            Rectangle().fill(BeutlTheme.stroke).frame(width: 1)
+            PreviewView(
+                model: preview, isActive: true, liveOpacity: 1, startsFullScreen: startsFullScreen,
+                showsComposer: false
+            ) {
+                EmptyView()
+            }
+                .id(ObjectIdentifier(preview))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background(Color.black)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// Whether two frames differ by less than a point, as rounding in the slide's offset does.
@@ -225,7 +295,7 @@ struct AgentProjectView: View {
     }
 
     private var title: String {
-        if mode == .preview {
+        if !isSplit, mode == .preview {
             if let scene = preview.playback?.scene {
                 return model.opened?.scenes.first { $0.path == scene }?.name ?? PreviewSceneName.of(scene)
             }
@@ -238,20 +308,44 @@ struct AgentProjectView: View {
         }
     }
 
-    /// The preview's title menu: the project's scenes, the one played checked.
+    /// The project's scenes for a title menu, the one played checked.
+    @ViewBuilder
+    private var sceneRows: some View {
+        if let scenes = model.opened?.scenes {
+            ForEach(scenes, id: \.path) { scene in
+                Toggle(isOn: Binding(
+                    get: { preview.playback?.scene == scene.path },
+                    set: { _ in Task { await preview.selectScene(scene.path) } }
+                )) {
+                    Text(scene.name)
+                    Text(verbatim: "\(scene.width) × \(scene.height)")
+                }
+            }
+        }
+    }
+
+    /// The preview's title menu: the project's scenes.
     @ViewBuilder
     private var sceneMenu: some View {
         if let scenes = model.opened?.scenes, !scenes.isEmpty {
             Section("Scenes") {
-                ForEach(scenes, id: \.path) { scene in
-                    Toggle(isOn: Binding(
-                        get: { preview.playback?.scene == scene.path },
-                        set: { _ in Task { await preview.selectScene(scene.path) } }
-                    )) {
-                        Text(scene.name)
-                        Text(verbatim: "\(scene.width) × \(scene.height)")
-                    }
-                }
+                sceneRows
+            }
+        }
+    }
+
+    /// The threads as the desktop lists them, the one shown checked.
+    @ViewBuilder
+    private var threadRows: some View {
+        // Toggles, not a picker: a menu's picker drops each option's subtitle, which says the thread's state.
+        ForEach(model.threads, id: \.id) { thread in
+            let row = AgentThreadRow(thread: thread)
+            Toggle(isOn: Binding(
+                get: { model.selectedThreadId == row.id },
+                set: { _ in model.select(threadId: row.id) }
+            )) {
+                Text(row.title)
+                row.menuSubtitle
             }
         }
     }
@@ -262,22 +356,33 @@ struct AgentProjectView: View {
         Section {
             Button("New Thread", systemImage: "square.and.pencil") { model.beginNewThread() }
         }
-        // Toggles, not a picker: a menu's picker drops each option's subtitle, which says the thread's state.
         Section {
-            ForEach(model.threads, id: \.id) { thread in
-                let row = AgentThreadRow(thread: thread)
-                Toggle(isOn: Binding(
-                    get: { model.selectedThreadId == row.id },
-                    set: { _ in model.select(threadId: row.id) }
-                )) {
-                    Text(row.title)
-                    row.menuSubtitle
-                }
-            }
+            threadRows
         }
         if model.hasMoreThreads {
             Section {
                 Text("Older threads are on the desktop.")
+            }
+        }
+    }
+
+    /// The title menu beside the preview on iPad: threads and scenes together, since both panes are visible.
+    @ViewBuilder
+    private var splitMenu: some View {
+        Section {
+            Button("New Thread", systemImage: "square.and.pencil") { model.beginNewThread() }
+        }
+        Section("Threads") {
+            threadRows
+        }
+        if model.hasMoreThreads {
+            Section {
+                Text("Older threads are on the desktop.")
+            }
+        }
+        if let scenes = model.opened?.scenes, !scenes.isEmpty {
+            Section("Scenes") {
+                sceneRows
             }
         }
     }
