@@ -7,6 +7,18 @@ struct ProjectSwitchTransitionTests {
     let size = CGSize(width: 402, height: 874)
     let player = CGRect(x: 12, y: 100, width: 378, height: 212.625)
 
+    // MARK: Layout
+
+    @Test func usesSideBySideLayoutOnRegularWidthAndFullPreviewQuality() {
+        #expect(AgentProjectLayout.isSplit(.regular))
+        #expect(!AgentProjectLayout.isSplit(.compact))
+        #expect(!AgentProjectLayout.isSplit(nil))
+        #expect(AgentProjectLayout.previewQuality(isSplit: true, mode: .agent) == .full)
+        #expect(AgentProjectLayout.previewQuality(isSplit: true, mode: .preview) == .full)
+        #expect(AgentProjectLayout.previewQuality(isSplit: false, mode: .preview) == .full)
+        #expect(AgentProjectLayout.previewQuality(isSplit: false, mode: .agent) == .background)
+    }
+
     // MARK: Progress from translation
 
     @Test func aLeftwardDragMovesTowardsThePreview() {
