@@ -72,7 +72,18 @@ actor RemoteProjectListSource: ProjectListSource {
                     track(change)
                     continuation.yield(change)
                 case .resync:
-                    if let change = try? await resync() { continuation.yield(change) }
+                    // A timeout on the new session's list leaves the old list on screen; try again until the
+                    // desktop answers, another resync arrives or the stream ends. Pull-to-refresh still works.
+                    while !Task.isCancelled {
+                        do {
+                            continuation.yield(try await resync())
+                            break
+                        } catch is RemoteRequestTimeoutError {
+                            do { try await Task.sleep(for: retryDelay) } catch { break }
+                        } catch {
+                            break
+                        }
+                    }
                 }
             }
             continuation.finish()

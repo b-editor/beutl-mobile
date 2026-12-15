@@ -43,3 +43,13 @@ struct RemoteSessionClosedError: Error, Equatable, Sendable {
 
 /// The transport closed before the operation finished.
 struct RemoteTransportClosedError: Error, Equatable, Sendable {}
+
+/// The desktop did not answer a request before its deadline. The request was cancelled; trying again is safe for
+/// reads and may repeat a side effect for actions.
+struct RemoteRequestTimeoutError: Error, Equatable, Sendable, LocalizedError {
+    let method: String
+
+    var errorDescription: String? {
+        String(localized: "The desktop didn’t respond in time. Try again.")
+    }
+}

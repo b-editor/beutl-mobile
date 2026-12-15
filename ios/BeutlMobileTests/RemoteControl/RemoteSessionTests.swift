@@ -7,11 +7,16 @@ struct RemoteSessionTests {
     let host = FakeHost()
     let identity = RemoteIdentity.generate()
 
-    private func makeClient(capabilities: [String] = ["threads", "playback"]) async -> RemoteClient {
+    private func makeClient(
+        capabilities: [String] = ["threads", "playback"], requestTimeout: Duration = .seconds(300),
+        deadlines: DeadlineController? = nil
+    ) async -> RemoteClient {
         var options = RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: "1.0"), capabilities: capabilities)
-        // No test here is about the handshake timeout, which is wall-clock time: long enough that a stalled runner
-        // cannot reach it, so a stuck handshake fails on the suite's time limit instead.
+        // No test here is about the timeouts, which are wall-clock time: long enough that a stalled runner cannot
+        // reach them, so a stuck handshake or request fails on the suite's time limit instead.
         options.handshakeTimeout = .seconds(300)
+        options.session.requestTimeout = requestTimeout
+        if let deadlines { options.session.deadlineSleep = deadlines.sleep }
         options.session.ackDelay = .milliseconds(20)
         return RemoteClient(identity: identity, host: await host.publicKey, options: options)
     }
@@ -145,6 +150,42 @@ struct RemoteSessionTests {
         let cancel = try await next(host.received)
         #expect(cancel["method"] == "$/cancelRequest")
         #expect(cancel["params"] == .object(["id": request["id"]!]))
+    }
+
+    @Test func aRequestWithoutAnAnswerTimesOutAndIsCancelled() async throws {
+        let deadlines = DeadlineController()
+        let client = await makeClient(deadlines: deadlines)
+        let session = try await connect(client).session
+        let pending = Task { try await session.request("render") }
+        let request = try await next(host.received)
+        deadlines.fireNext()
+        await #expect(throws: RemoteRequestTimeoutError(method: "render")) { try await pending.value }
+
+        // The desktop is told to stop it, as when the caller cancels.
+        let cancel = try await next(host.received)
+        #expect(cancel["method"] == "$/cancelRequest")
+        #expect(cancel["params"] == .object(["id": request["id"]!]))
+
+        // A late answer is ignored and does not break the next request.
+        await host.respond(to: request, result: "late")
+        async let nextResult = session.request("echo")
+        let nextRequest = try await next(host.received)
+        await host.respond(to: nextRequest, result: "ok")
+        #expect(try await nextResult == "ok")
+    }
+
+    @Test func aQueuedRequestCanResumeBeforeItsDeadline() async throws {
+        let client = await makeClient()
+        let session = try await connect(client).session
+        await host.drop()
+        #expect(await session.waitForEnd() == .disconnected)
+
+        async let result = session.request("projects/list")
+        try await eventually("the request to be queued") { await session.unacknowledgedCount == 1 }
+        _ = try await connect(client)
+        let request = try await next(host.received)
+        await host.respond(to: request, result: .array(["p1"]))
+        #expect(try await result == .array(["p1"]))
     }
 
     @Test func refusesMessagesOverTheLimit() async throws {

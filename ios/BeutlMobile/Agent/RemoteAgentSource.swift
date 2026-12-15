@@ -117,14 +117,14 @@ actor RemoteAgentSource: AgentSource {
         let params = RemoteThreadParams(projectId: projectId, threadId: threadId)
         subscriberCounts[threadId, default: 0] += 1
         let consumer = Task {
-            continuation.yield(await self.subscribeOnce(params))
+            if let update = await self.subscribeOnce(params) { continuation.yield(update) }
             while let event = await events.next() {
                 switch event {
                 case .events(let batch):
                     continuation.yield(.events(batch))
                 case .resync:
                     continuation.yield(.resync)
-                    continuation.yield(await self.subscribeOnce(params))
+                    if let update = await self.subscribeOnce(params) { continuation.yield(update) }
                 }
             }
             continuation.finish()
@@ -238,13 +238,22 @@ actor RemoteAgentSource: AgentSource {
         case resync
     }
 
-    private func subscribeOnce(_ params: RemoteThreadParams) async -> AgentThreadUpdate {
-        do {
-            let result = try await call(RemoteThreadMethods.subscribe, params: try JSONValue.encode(params))
-            return .subscribed(try decode(RemoteThreadSubscribed.self, from: result, method: RemoteThreadMethods.subscribe))
-        } catch {
-            return .failed(error.localizedDescription)
+    private func subscribeOnce(_ params: RemoteThreadParams) async -> AgentThreadUpdate? {
+        while !Task.isCancelled {
+            do {
+                let result = try await call(RemoteThreadMethods.subscribe, params: try JSONValue.encode(params))
+                return .subscribed(try decode(RemoteThreadSubscribed.self, from: result, method: RemoteThreadMethods.subscribe))
+            } catch is CancellationError {
+                return nil
+            } catch is RemoteRequestTimeoutError {
+                // A transient timeout: subscribe again, so a slow desktop does not leave the thread without
+                // live updates for the rest of the visit.
+                do { try await Task.sleep(for: retryDelay) } catch { return nil }
+            } catch {
+                return .failed(error.localizedDescription)
+            }
         }
+        return nil
     }
 
     /// Sends a request once the connection is on a session. A session that ends before it answers is tried again on
