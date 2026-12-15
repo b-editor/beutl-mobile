@@ -239,24 +239,26 @@ enum PreviewFrameImage {
         let chromaWidth = max(1, Int(source.chromaWidth))
         let chromaHeight = max(1, Int(source.chromaHeight))
         var pixels = [UInt8](repeating: 255, count: outputWidth * outputHeight * 4)
-        pixels.withUnsafeMutableBytes { raw in
-            let bytes = raw.bindMemory(to: UInt8.self)
-            for outY in 0..<outputHeight {
-                let y = min(outY * step, height - 1)
-                let cy = min(y / 2, chromaHeight - 1)
-                for outX in 0..<outputWidth {
-                    let x = min(outX * step, width - 1)
-                    let cx = min(x / 2, chromaWidth - 1)
-                    let luma = Int(dataY[y * strideY + x]) - 16
-                    let cb = Int(dataU[cy * strideU + cx]) - 128
-                    let cr = Int(dataV[cy * strideV + cx]) - 128
-                    let r = (298 * luma + 409 * cr + 128) >> 8
-                    let g = (298 * luma - 100 * cb - 208 * cr + 128) >> 8
-                    let b = (298 * luma + 516 * cb + 128) >> 8
-                    let offset = (outY * outputWidth + outX) * 4
-                    bytes[offset] = UInt8(clamping: r)
-                    bytes[offset + 1] = UInt8(clamping: g)
-                    bytes[offset + 2] = UInt8(clamping: b)
+        withExtendedLifetime(source) {
+            pixels.withUnsafeMutableBytes { raw in
+                let bytes = raw.bindMemory(to: UInt8.self)
+                for outY in 0..<outputHeight {
+                    let y = min(outY * step, height - 1)
+                    let cy = min(y / 2, chromaHeight - 1)
+                    for outX in 0..<outputWidth {
+                        let x = min(outX * step, width - 1)
+                        let cx = min(x / 2, chromaWidth - 1)
+                        let luma = Int(dataY[y * strideY + x]) - 16
+                        let cb = Int(dataU[cy * strideU + cx]) - 128
+                        let cr = Int(dataV[cy * strideV + cx]) - 128
+                        let r = (298 * luma + 409 * cr + 128) >> 8
+                        let g = (298 * luma - 100 * cb - 208 * cr + 128) >> 8
+                        let b = (298 * luma + 516 * cb + 128) >> 8
+                        let offset = (outY * outputWidth + outX) * 4
+                        bytes[offset] = UInt8(clamping: r)
+                        bytes[offset + 1] = UInt8(clamping: g)
+                        bytes[offset + 2] = UInt8(clamping: b)
+                    }
                 }
             }
         }

@@ -451,6 +451,39 @@ struct PreviewModelTests {
         #expect(model.liveFrame == nil)
     }
 
+    @Test func aNewRunWaitsForThePreviousCleanupToCloseTheStream() async throws {
+        let model = makeModel()
+        let first = try await start(model)
+        await source.hold(RemotePlaybackMethods.close)
+        first.cancel()
+        try await waitUntil("the cleanup's close") { await source.calls.contains(.close) }
+
+        let second = Task { await model.run() }
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(await source.offers.count == 1)
+
+        await source.release(RemotePlaybackMethods.close)
+        await first.value
+        try await waitUntil("the new offer") { await source.offers.count == 2 }
+        second.cancel()
+        await second.value
+    }
+
+    @Test func aLateQualityReplyDoesNotSkipTheNextOffer() async throws {
+        let model = makeModel()
+        await source.hold(RemotePlaybackMethods.setQuality)
+        let task = try await start(model)
+        defer { task.cancel() }
+        try await waitUntil("the first quality request") { await self.qualities() == [.full] }
+
+        // The peer fails while the first quality request still waits for its reply.
+        source.peers.last?.emit(.state(.failed))
+        try await waitUntil("the retry's offer") { await source.offers.count == 2 }
+        try await Task.sleep(for: .milliseconds(20))
+        await source.release(RemotePlaybackMethods.setQuality)
+        try await waitUntil("the quality sent to the new stream") { await self.qualities() == [.full, .full] }
+    }
+
     @Test func tryAgainStopsWhenThePreviewClosesBeforeTheStateArrives() async throws {
         await source.setStateErrors([RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "No.")])
         let model = makeModel()

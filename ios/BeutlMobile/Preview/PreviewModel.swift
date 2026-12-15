@@ -180,10 +180,13 @@ final class PreviewModel {
         sentQuality = nil
         if hadStream || hadTimeline {
             let source = source, projectId = projectId
-            Task.detached {
+            let cleanup = Task.detached {
                 if hadTimeline { await source.unsubscribeTimeline(projectId: projectId) }
                 if hadStream { await source.close(projectId: projectId) }
             }
+            // Keep `isRunning` up (and with it any run waiting to start) until the old stream and timeline are
+            // closed: `preview/close` names only the project, so a new offer must wait for it.
+            await cleanup.value
         }
     }
 
@@ -245,13 +248,14 @@ final class PreviewModel {
         repeat {
             qualityChangedWhileSending = false
             let mode = requestedQuality
+            let connection = connectionId
             guard sentQuality != mode else { continue }
             do {
                 try await source.setQuality(projectId: projectId, mode: mode)
-                sentQuality = mode
+                if connectionId == connection { sentQuality = mode }
             } catch {
                 // An older desktop without the method keeps the stream it has; do not ask again for this mode.
-                sentQuality = mode
+                if connectionId == connection { sentQuality = mode }
             }
         } while qualityChangedWhileSending && offerAccepted && sentQuality != requestedQuality
     }
