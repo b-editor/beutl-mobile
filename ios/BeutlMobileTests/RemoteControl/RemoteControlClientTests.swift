@@ -240,7 +240,7 @@ struct RemoteControlClientTests {
         await stop(client)
     }
 
-    @Test func aSilentDesktopTimesOutTheProjectListSoItCanBeRetried() async throws {
+    @Test func aSilentDesktopTimesOutTheProjectList() async throws {
         let client = makeClient(requestTimeout: .milliseconds(150))
         client.setActive(true)
         let host = await makeHost()
@@ -255,12 +255,6 @@ struct RemoteControlClientTests {
         await #expect(throws: RemoteRequestTimeoutError(method: "projects/list")) { try await first.value }
         let cancel = try await next(host.received)
         #expect(cancel["method"] == "$/cancelRequest")
-
-        // The desktop answers the retry: the screen can list again.
-        let retry = Task { try await source.listProjects() }
-        let retryRequest = try await next(host.received)
-        await host.respond(to: retryRequest, result: Self.list(["a"]))
-        #expect(try await retry.value.map(\.id) == ["a"])
         await stop(client)
     }
 

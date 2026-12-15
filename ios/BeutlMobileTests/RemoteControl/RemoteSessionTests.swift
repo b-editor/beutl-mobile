@@ -151,9 +151,9 @@ struct RemoteSessionTests {
     }
 
     @Test func aRequestWithoutAnAnswerTimesOutAndIsCancelled() async throws {
-        let client = await makeClient(requestTimeout: .milliseconds(150))
+        let client = await makeClient()
         let session = try await connect(client).session
-        let pending = Task { try await session.request("render") }
+        let pending = Task { try await session.request("render", timeout: .milliseconds(150)) }
         let request = try await next(host.received)
         await #expect(throws: RemoteRequestTimeoutError(method: "render")) { try await pending.value }
 
@@ -171,7 +171,7 @@ struct RemoteSessionTests {
     }
 
     @Test func aQueuedRequestCanResumeBeforeItsDeadline() async throws {
-        let client = await makeClient(requestTimeout: .seconds(5))
+        let client = await makeClient()
         let session = try await connect(client).session
         await host.drop()
         #expect(await session.waitForEnd() == .disconnected)
