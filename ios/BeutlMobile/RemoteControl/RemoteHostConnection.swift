@@ -58,6 +58,7 @@ actor RemoteHostConnection {
     private var hostKey: RemotePublicKey?
     private var client: RemoteClient?
     private var runner: Task<Void, Never>?
+    private var hadSession = false
     private let stateBroadcast = Broadcast<RemoteConnectionState>(initial: .idle)
     private let notificationBroadcast = Broadcast<RemoteNotification>(replaysLatest: false)
 
@@ -136,7 +137,6 @@ actor RemoteHostConnection {
 
     private func run() async {
         var failures = 0
-        var hadSession = false
         while !Task.isCancelled {
             guard let key = await waitForHost() else { break }
             let client = self.client ?? RemoteClient(identity: identity, host: key, options: options)

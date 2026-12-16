@@ -261,6 +261,32 @@ struct RemoteHostConnectionTests {
         await relayClient.setActive(false)
     }
 
+    @Test func restartingAfterControlOffStillReportsResync() async throws {
+        let relayClient = makeRelay()
+        await relayClient.setActive(true)
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let connection = await makeConnection(relayClient)
+        await connection.start()
+        try await eventually("connected") { isConnected(connection.state) }
+        guard case .connected(let first) = connection.state else { return }
+        #expect(!first.needsResync)
+
+        await host.set(reject: .controlOff)
+        await host.drop()
+        try await eventually("control off") { connection.state == .rejected(.controlOff) }
+
+        await host.set(forgetsSessions: true)
+        await host.set(reject: nil)
+        await connection.start()
+        try await eventually("new session") {
+            if case .connected(let info) = connection.state { return info.needsResync }
+            return false
+        }
+
+        await connection.stop()
+        await relayClient.setActive(false)
+    }
+
     @Test func agentRequestsEndWhenTheDesktopRefuses() async throws {
         let relayClient = makeRelay()
         await relayClient.setActive(true)
