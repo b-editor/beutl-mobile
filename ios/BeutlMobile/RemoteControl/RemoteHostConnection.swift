@@ -10,8 +10,8 @@ enum RemoteConnectionState: Sendable, Equatable {
     case connecting
     /// The desktop is asking its user to allow this phone. The connection tries again by itself.
     case awaitingApproval
-    /// The desktop refused this phone (`untrusted`, `wrong-host`, `unsupported-version` or `invalid`). The connection
-    /// has stopped; `start()` tries again.
+    /// The desktop refused this phone (`untrusted`, `control-off`, `wrong-host`, `unsupported-version` or `invalid`).
+    /// The connection has stopped; `start()` tries again.
     case rejected(RemoteRejectReason)
     case connected(RemoteSessionInfo)
     /// The last attempt failed or the transport dropped; the next attempt starts after the delay.

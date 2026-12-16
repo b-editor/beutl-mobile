@@ -98,8 +98,10 @@ final class RemoteControlClient: RemoteControlStatus {
 
     func connect(toHost fingerprint: String?) {
         if fingerprint == selectedHost {
-            // A desktop that refused this phone is asked again when the user picks it or refreshes.
-            if selectedState == .untrusted, let connection { Task { await connection.start() } }
+            // A desktop that refused this phone or has control off is asked again when the user picks it or refreshes.
+            if (selectedState == .untrusted || selectedState == .controlOff), let connection {
+                Task { await connection.start() }
+            }
             return
         }
         stateTask?.cancel()
@@ -164,8 +166,7 @@ final class RemoteControlClient: RemoteControlStatus {
         case .idle, .stopped, .waitingForRelay, .hostOffline: .idle
         case .connecting, .reconnecting: .connecting
         case .awaitingApproval: .approvalPending
-        // A desktop with control from a phone off is not on the relay, so it shows as offline; on a direct transport
-        // it refuses as untrusted. Either way this phone cannot tell it apart, so `controlOff` is never reported.
+        case .rejected(.controlOff): .controlOff
         case .rejected: .untrusted
         case .connected: .connected
         }
