@@ -87,6 +87,23 @@ struct RemoteControlClientTests {
         await stop(client)
     }
 
+    @Test func showsControlOffAndAsksAgainWhenPickedAgain() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let host = await makeHost()
+        await host.set(reject: .controlOff)
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        client.connect(toHost: fingerprint)
+        try await eventually("control off") {
+            await MainActor.run { client.controlState(forHost: fingerprint) == .controlOff }
+        }
+        await host.set(reject: nil)
+        client.connect(toHost: fingerprint)
+        try await eventually("connected") { await MainActor.run { client.controlState(forHost: fingerprint) == .connected } }
+        await stop(client)
+    }
+
     @Test func switchingDesktopsDropsTheFirstConnection() async throws {
         let client = makeClient()
         client.setActive(true)
@@ -109,6 +126,7 @@ struct RemoteControlClientTests {
         #expect(RemoteControlClient.controlState(.waitingForRelay) == .idle)
         #expect(RemoteControlClient.controlState(.reconnecting(retryAfter: .seconds(1), error: "x")) == .connecting)
         #expect(RemoteControlClient.controlState(.awaitingApproval) == .approvalPending)
+        #expect(RemoteControlClient.controlState(.rejected(.controlOff)) == .controlOff)
         #expect(RemoteControlClient.controlState(.rejected(.wrongHost)) == .untrusted)
     }
 

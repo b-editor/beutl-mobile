@@ -10,8 +10,8 @@ enum RemoteConnectionState: Sendable, Equatable {
     case connecting
     /// The desktop is asking its user to allow this phone. The connection tries again by itself.
     case awaitingApproval
-    /// The desktop refused this phone (`untrusted`, `wrong-host`, `unsupported-version` or `invalid`). The connection
-    /// has stopped; `start()` tries again.
+    /// The desktop refused this phone (`untrusted`, `control-off`, `wrong-host`, `unsupported-version` or `invalid`).
+    /// The connection has stopped; `start()` tries again.
     case rejected(RemoteRejectReason)
     case connected(RemoteSessionInfo)
     /// The last attempt failed or the transport dropped; the next attempt starts after the delay.
@@ -58,6 +58,7 @@ actor RemoteHostConnection {
     private var hostKey: RemotePublicKey?
     private var client: RemoteClient?
     private var runner: Task<Void, Never>?
+    private var hadSession = false
     private let stateBroadcast = Broadcast<RemoteConnectionState>(initial: .idle)
     private let notificationBroadcast = Broadcast<RemoteNotification>(replaysLatest: false)
 
@@ -136,7 +137,6 @@ actor RemoteHostConnection {
 
     private func run() async {
         var failures = 0
-        var hadSession = false
         while !Task.isCancelled {
             guard let key = await waitForHost() else { break }
             let client = self.client ?? RemoteClient(identity: identity, host: key, options: options)
