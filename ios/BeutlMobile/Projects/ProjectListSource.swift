@@ -18,4 +18,20 @@ protocol ProjectListSource: Sendable {
     /// `projects/changed` notifications. Subscribe before the first ``listProjects()``
     /// so no change after it is missed.
     func changes() async -> AsyncStream<RemoteProjectsChanged>
+
+    /// `projects/templates`: the built-in formats and the host's user templates.
+    func templates() async throws -> [RemoteProjectTemplate]
+
+    /// `projects/create`: creates a project from a template on the host and returns its new entry.
+    func createProject(templateId: String, name: String?) async throws -> RemoteProject
+}
+
+extension ProjectListSource {
+    func templates() async throws -> [RemoteProjectTemplate] {
+        throw RemoteProjectsUnsupportedError()
+    }
+
+    func createProject(templateId: String, name: String?) async throws -> RemoteProject {
+        throw RemoteProjectsUnsupportedError()
+    }
 }

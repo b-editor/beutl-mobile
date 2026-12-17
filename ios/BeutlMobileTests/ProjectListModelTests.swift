@@ -217,6 +217,128 @@ struct ProjectListModelTests {
         #expect(model.loadState == .loaded)
     }
 
+    // MARK: Templates and creation
+
+    @Test func listsTemplatesAndCreatesAProjectFromOne() async throws {
+        let source = FakeProjectListSource(projects: [Self.project("a")])
+        let model = ProjectListModel(source: source)
+        await model.refresh()
+
+        await model.loadTemplates()
+
+        #expect(model.templateError == nil)
+        #expect(model.templates.map(\.id).contains("builtin:landscape-hd"))
+        #expect(model.templates.map(\.id).contains("user:My Intro"))
+        let created = try #require(await model.createProject(templateId: "builtin:portrait-short", name: "Phone Cut"))
+        #expect(created.name == "Phone Cut")
+        #expect(created.path.contains("Phone Cut"))
+        #expect(model.projects[created.id] != nil)
+        #expect(model.order.first == created.id)
+        #expect(await source.templateRequests == 1)
+        #expect(await source.createRequests == [
+            RemoteProjectCreateParams(templateId: "builtin:portrait-short", name: "Phone Cut"),
+        ])
+
+        let unnamed = try #require(await model.createProject(templateId: "builtin:square", name: nil))
+        #expect(unnamed.name == "Project1")
+        #expect(await source.createRequests.last == RemoteProjectCreateParams(
+            templateId: "builtin:square", name: nil))
+    }
+
+    @Test func templateAndCreationErrorsStayOnTheSheet() async {
+        let source = FakeProjectListSource(projects: [])
+        await source.setTemplateError(RemoteProjectsUnsupportedError())
+        let model = ProjectListModel(source: source)
+
+        await model.loadTemplates()
+        #expect(model.templates.isEmpty)
+        #expect(model.templateError != nil)
+
+        await source.setCreateError(URLError(.notConnectedToInternet))
+        #expect(await model.createProject(templateId: "builtin:square", name: "Cut") == nil)
+        #expect(model.createError != nil)
+        #expect(!model.isCreatingProject)
+    }
+
+    @Test func templateLoadingErrorsStayVisibleWithCachedTemplates() async {
+        let source = FakeProjectListSource(projects: [])
+        let model = ProjectListModel(source: source)
+        await model.loadTemplates()
+        #expect(!model.templates.isEmpty)
+
+        await source.setTemplateError(URLError(.notConnectedToInternet))
+        await model.loadTemplates()
+
+        #expect(!model.templates.isEmpty)
+        #expect(model.templateError != nil)
+    }
+
+    @Test func keepsTheCreatedProjectWhenListingFailsAfterCreation() async throws {
+        let source = FakeProjectListSource(projects: [])
+        let model = ProjectListModel(source: source)
+        await model.refresh()
+        await source.setListError(URLError(.notConnectedToInternet))
+
+        let created = try #require(await model.createProject(templateId: "builtin:square", name: "Offline Cut"))
+
+        #expect(model.projects[created.id] == created)
+        #expect(model.order.first == created.id)
+        #expect(model.loadState == .loaded)
+    }
+
+    @Test func waitsForAnInFlightTemplateLoadBeforeReturning() async {
+        let source = FakeProjectListSource(projects: [])
+        let model = ProjectListModel(source: source)
+        await source.holdTemplates()
+        let first = Task { await model.loadTemplates() }
+        while !(await source.hasHeldTemplateRequests) {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let second = Task { await model.loadTemplates() }
+        await source.releaseTemplates()
+        await first.value
+        await second.value
+
+        #expect(!model.templates.isEmpty)
+        #expect(await source.templateRequests == 1)
+    }
+
+    @Test func keepsCreatedProjectAcrossStaleCachedList() async throws {
+        let source = FakeProjectListSource(projects: [])
+        let model = ProjectListModel(source: source)
+        await model.refresh()
+        await source.setListOverride([])
+        let created = try #require(await model.createProject(templateId: "builtin:square", name: "Phone Cut"))
+
+        await model.refresh()
+        #expect(model.projects[created.id] == created)
+        #expect(model.order.first == created.id)
+
+        await source.setListOverride([created])
+        await model.refresh()
+        #expect(model.projects[created.id] == created)
+
+        await source.setListOverride([])
+        await model.refresh()
+        #expect(model.projects[created.id] == nil)
+    }
+
+    @Test func marksTimeoutAsUnknownCreationOutcomeButNotARefusal() async {
+        let source = FakeProjectListSource(projects: [])
+        let model = ProjectListModel(source: source)
+        await model.refresh()
+        await source.setCreateError(RemoteRequestTimeoutError(method: RemoteProjectCreateMethods.create))
+
+        #expect(await model.createProject(templateId: "builtin:square", name: "Cut") == nil)
+        #expect(model.createOutcomeUnknown)
+        #expect(model.createError != nil)
+
+        await source.setCreateError(RemoteRPCError(code: -32602, message: "The template is not available."))
+        #expect(await model.createProject(templateId: "builtin:square", name: "Cut") == nil)
+        #expect(!model.createOutcomeUnknown)
+        #expect(model.createError == "The template is not available.")
+    }
+
     // MARK: Thumbnails
 
     @Test func cachesThumbnailsByVersionAndSize() async {

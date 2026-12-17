@@ -43,6 +43,19 @@ final class ProjectListModel {
     private(set) var order: [String] = []
     /// Filters the list by name.
     var searchText = ""
+    /// The templates the new-project sheet offers.
+    private(set) var templates: [RemoteProjectTemplate] = []
+    private(set) var isLoadingTemplates = false
+    @ObservationIgnored private var templateLoadTask: Task<Void, Never>?
+    /// Why templates could not be listed, until dismissed or loaded again.
+    var templateError: String?
+    private(set) var isCreatingProject = false
+    /// Why the last project creation failed, until dismissed or retried.
+    var createError: String?
+    /// The creation request ended without a confirmed result, so retrying could create a second project.
+    private(set) var createOutcomeUnknown = false
+    /// Projects returned by creation, kept until a later list confirms them or a removal arrives.
+    @ObservationIgnored private var pendingCreated: [String: RemoteProject] = [:]
 
     init(source: any ProjectListSource) {
         self.source = source
@@ -62,8 +75,19 @@ final class ProjectListModel {
     func refresh() async {
         do {
             let list = try await source.listProjects()
-            projects = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            order = list.map(\.id)
+            var byId = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let listedIds = Set(list.map(\.id))
+            for id in pendingCreated.keys.filter(listedIds.contains) {
+                pendingCreated[id] = nil
+            }
+            for (id, project) in pendingCreated where !listedIds.contains(id) {
+                // A cached list can predate a creation this session confirmed; keep it until a later
+                // authoritative list includes it or a removal notification says it is gone.
+                byId[id] = project
+            }
+            projects = byId
+            let pendingIds = pendingCreated.keys.filter { byId[$0] != nil }
+            order = pendingIds + list.map(\.id).filter { byId[$0] != nil && !pendingCreated.keys.contains($0) }
             loadState = .loaded
         } catch is CancellationError {
             return
@@ -78,7 +102,11 @@ final class ProjectListModel {
     func apply(_ change: RemoteProjectsChanged) {
         for id in change.removed {
             projects[id] = nil
+            pendingCreated[id] = nil
             thumbnails.remove(id)
+        }
+        for id in change.changed.map(\.id) {
+            pendingCreated[id] = nil
         }
         for project in change.changed {
             projects[project.id] = project
@@ -91,6 +119,67 @@ final class ProjectListModel {
         order = newOrder
         // The host sends changes only after a list succeeded, such as the source's own list after the desktop
         // started a new session, so the list is current even if the first load failed.
+        loadState = .loaded
+    }
+
+    /// Lists the project templates for the new-project sheet.
+    func loadTemplates() async {
+        if let templateLoadTask {
+            await templateLoadTask.value
+            return
+        }
+        isLoadingTemplates = true
+        templateError = nil
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isLoadingTemplates = false
+                self.templateLoadTask = nil
+            }
+            do {
+                self.templates = try await self.source.templates()
+            } catch is CancellationError {
+            } catch {
+                self.templateError = error.localizedDescription
+            }
+        }
+        templateLoadTask = task
+        await task.value
+    }
+
+    /// Creates a project from a template on the host, stores the returned project for navigation, and refreshes the
+    /// list in the background.
+    func createProject(templateId: String, name: String?) async -> RemoteProject? {
+        guard !isCreatingProject else { return nil }
+        isCreatingProject = true
+        createError = nil
+        createOutcomeUnknown = false
+        defer { isCreatingProject = false }
+        do {
+            let project = try await source.createProject(templateId: templateId, name: name)
+            storeCreatedProject(project)
+            Task { await refresh() }
+            return project
+        } catch is CancellationError {
+            return nil
+        } catch {
+            if error is RemoteRequestTimeoutError || error is RemoteSessionClosedError {
+                createOutcomeUnknown = true
+                createError = String(localized: "The desktop may have created the project, but didn’t confirm it. Refresh the project list before trying again.")
+            } else {
+                createError = (error as? RemoteRPCError)?.message ?? error.localizedDescription
+            }
+            return nil
+        }
+    }
+
+    // The creation response is authoritative for navigation: keep the project even when a later list fails or is
+    // stale, and let the background refresh reconcile the rest of the list.
+    private func storeCreatedProject(_ project: RemoteProject) {
+        pendingCreated[project.id] = project
+        projects[project.id] = project
+        order.removeAll { $0 == project.id }
+        order.insert(project.id, at: 0)
         loadState = .loaded
     }
 
