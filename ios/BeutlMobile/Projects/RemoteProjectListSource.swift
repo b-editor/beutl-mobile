@@ -152,6 +152,11 @@ actor RemoteProjectListSource: ProjectListSource {
             retry: false)
         let created = try decode(RemoteProjectCreated.self, from: result, method: RemoteProjectCreateMethods.create)
         known.insert(created.project.id)
+        if let cache {
+            let existing = await cache.loadProjects(host: connection.hostFingerprint) ?? []
+            let merged = [created.project] + existing.filter { $0.id != created.project.id }
+            await cache.saveProjects(merged, host: connection.hostFingerprint)
+        }
         return created.project
     }
 

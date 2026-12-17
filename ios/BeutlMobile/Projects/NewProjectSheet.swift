@@ -19,7 +19,8 @@ struct NewProjectSheet: View {
     }
 
     private var canCreate: Bool {
-        !isOffline && !isSubmitting && selectedTemplateId != nil && !model.isLoadingTemplates
+        !isOffline && !isSubmitting && !model.createOutcomeUnknown
+            && selectedTemplateId != nil && !model.isLoadingTemplates
     }
 
     var body: some View {
@@ -86,8 +87,19 @@ struct NewProjectSheet: View {
 
                     if let error = model.createError {
                         Section {
-                            Label(error, systemImage: "exclamationmark.triangle.fill")
-                                .foregroundStyle(BeutlTheme.missing)
+                            VStack(alignment: .leading, spacing: 10) {
+                                Label(error, systemImage: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(BeutlTheme.missing)
+                                if model.createOutcomeUnknown {
+                                    Button("Refresh Projects") {
+                                        Task {
+                                            await model.refresh()
+                                            dismiss()
+                                        }
+                                    }
+                                    .buttonStyle(.glassProminent)
+                                }
+                            }
                         }
                     }
                 }

@@ -20,6 +20,11 @@ actor FakeProjectListSource: ProjectListSource {
     var templateError: (any Error)?
     /// When set, `projects/create` throws it.
     var createError: (any Error)?
+    /// When set, `projects/list` returns this stale list instead of ``projects``.
+    private var listOverride: [RemoteProject]?
+    private var isHoldingTemplates = false
+    private var heldTemplateRequests: [CheckedContinuation<Void, Never>] = []
+    var hasHeldTemplateRequests: Bool { !heldTemplateRequests.isEmpty }
     /// How many times `projects/templates` was called.
     private(set) var templateRequests = 0
     /// Every `projects/create` request, in order.
@@ -38,6 +43,7 @@ actor FakeProjectListSource: ProjectListSource {
     func listProjects() async throws -> [RemoteProject] {
         listCount += 1
         if let listError { throw listError }
+        if let listOverride { return listOverride }
         return projects
     }
 
@@ -69,6 +75,11 @@ actor FakeProjectListSource: ProjectListSource {
 
     func templates() async throws -> [RemoteProjectTemplate] {
         templateRequests += 1
+        if isHoldingTemplates {
+            await withCheckedContinuation { continuation in
+                heldTemplateRequests.append(continuation)
+            }
+        }
         if let templateError { throw templateError }
         return templates
     }
@@ -142,6 +153,21 @@ actor FakeProjectListSource: ProjectListSource {
 
     func setCreateError(_ error: (any Error)?) {
         createError = error
+    }
+
+    func setListOverride(_ projects: [RemoteProject]?) {
+        listOverride = projects
+    }
+
+    func holdTemplates() {
+        isHoldingTemplates = true
+    }
+
+    func releaseTemplates() {
+        isHoldingTemplates = false
+        let held = heldTemplateRequests
+        heldTemplateRequests = []
+        for continuation in held { continuation.resume() }
     }
 
     private func removeContinuation(_ key: UUID) {
