@@ -43,9 +43,13 @@ struct RemotePlaybackUnsupportedError: LocalizedError, Equatable, Sendable {
 }
 
 /// The ICE servers the phone's peer connection uses, and that its offer asks the desktop to use. STUN finds most
-/// paths; on the same network none are needed. TURN credentials for phones are b-editor/beutl-web#403.
+/// paths; on the same network none are needed.
 enum PreviewIceServers {
     static let standard = [RemoteIceServer(urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"])]
+}
+
+enum PreviewIceServersError: Error, Equatable, Sendable {
+    case empty
 }
 
 /// Where the preview screen's data comes from: the desktop's `playback/*` and `preview/*` methods.
@@ -86,8 +90,15 @@ protocol PreviewSource: Sendable {
     /// desktop started a new session, which forgot the playback and its stream. Ends when the stream is dropped.
     func events(projectId: String) async -> AsyncStream<PreviewEvent>
 
+    /// STUN and short-lived TURN servers for a relayed attempt from Beutl Web.
+    func turnIceServers() async throws -> [RemoteIceServer]
+
     /// The peer connection that receives the stream.
-    @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer]) -> any PreviewPeer
+    @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer], relayOnly: Bool) -> any PreviewPeer
+}
+
+extension PreviewSource {
+    func turnIceServers() async throws -> [RemoteIceServer] { PreviewIceServers.standard }
 }
 
 /// What ``PreviewSource/events(projectId:)`` delivers, in order.
@@ -181,7 +192,9 @@ struct EmptyPreviewSource: PreviewSource {
     func unsubscribeTimeline(projectId: String) async {}
     func events(projectId: String) async -> AsyncStream<PreviewEvent> { AsyncStream { $0.finish() } }
 
-    @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer]) -> any PreviewPeer { NoPreviewPeer() }
+    @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer], relayOnly: Bool) -> any PreviewPeer {
+        NoPreviewPeer()
+    }
 }
 
 /// A peer that never connects.

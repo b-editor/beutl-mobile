@@ -149,4 +149,18 @@ struct RemotePreviewSourceTests {
         await connection.stop()
         await relayClient.setActive(false)
     }
+
+    @Test func usesItsTurnProviderAndFallsBackToStunWithoutOne() async throws {
+        let (relayClient, connection) = try await connect()
+        let servers = [
+            RemoteIceServer(urls: ["turn:relay.example:3478"], username: "temporary", credential: "secret")
+        ]
+        let source = RemotePreviewSource(connection: connection, turnServers: { servers })
+        #expect(try await source.turnIceServers() == servers)
+
+        let fallback = RemotePreviewSource(connection: connection)
+        #expect(try await fallback.turnIceServers() == PreviewIceServers.standard)
+        await connection.stop()
+        await relayClient.setActive(false)
+    }
 }

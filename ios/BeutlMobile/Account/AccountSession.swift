@@ -102,6 +102,19 @@ final class AccountSession {
         profile = try? JSONDecoder().decode(Profile.self, from: data)
     }
 
+    /// STUN and short-lived TURN ICE servers for a relayed preview attempt from Beutl Web. This does not start a
+    /// preview session, so it leaves a desktop's Mobile Preview sharing alone.
+    func previewIceServers() async throws -> [RemoteIceServer] {
+        var request = URLRequest(url: server.remoteIceServersEndpoint)
+        request.httpMethod = "POST"
+        let (data, response) = try await send(request)
+        guard response.statusCode == 200 else { throw NativeOAuthError.server(status: response.statusCode) }
+        struct Payload: Decodable { var iceServers: [RemoteIceServer] }
+        let payload = try JSONDecoder().decode(Payload.self, from: data)
+        guard !payload.iceServers.isEmpty else { throw PreviewIceServersError.empty }
+        return payload.iceServers
+    }
+
     /// Sends a request with the account's DPoP-bound access token, refreshing it first when it has
     /// expired and once more when the server turns it down.
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {

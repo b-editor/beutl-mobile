@@ -7,6 +7,8 @@ import UIKit
 @MainActor
 final class TestPeer: PreviewPeer {
     let number: Int
+    let iceServers: [RemoteIceServer]
+    let relayOnly: Bool
     let events: AsyncStream<PreviewPeerEvent>
     private let continuation: AsyncStream<PreviewPeerEvent>.Continuation
     let frames: AsyncStream<UIImage>
@@ -16,8 +18,10 @@ final class TestPeer: PreviewPeer {
     private(set) var candidates: [PreviewCandidate] = []
     private(set) var isClosed = false
 
-    init(number: Int) {
+    init(number: Int, iceServers: [RemoteIceServer] = PreviewIceServers.standard, relayOnly: Bool = false) {
         self.number = number
+        self.iceServers = iceServers
+        self.relayOnly = relayOnly
         (events, continuation) = AsyncStream.makeStream(of: PreviewPeerEvent.self)
         (frames, frameContinuation) = AsyncStream.makeStream(of: UIImage.self)
     }
@@ -45,8 +49,8 @@ final class TestPeers {
     private(set) var all: [TestPeer] = []
     var last: TestPeer? { all.last }
 
-    func make() -> TestPeer {
-        let peer = TestPeer(number: all.count + 1)
+    func make(iceServers: [RemoteIceServer], relayOnly: Bool) -> TestPeer {
+        let peer = TestPeer(number: all.count + 1, iceServers: iceServers, relayOnly: relayOnly)
         all.append(peer)
         return peer
     }
@@ -75,6 +79,11 @@ actor StubPreviewSource: PreviewSource {
     var stateErrors: [any Error] = []
     /// Thrown by the next `timeline/subscribe` calls, in order.
     var timelineErrors: [any Error] = []
+    /// The TURN configuration for the next relayed attempts; standard STUN when nil.
+    private var turnServers: [RemoteIceServer]?
+    /// Thrown by the next TURN configuration requests, in order.
+    var turnErrors: [any Error] = []
+    private(set) var turnRequests = 0
     /// Methods whose answers wait for ``release(_:)``.
     private var held: Set<String> = []
     private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
@@ -106,6 +115,10 @@ actor StubPreviewSource: PreviewSource {
     func setStateErrors(_ errors: [any Error]) { stateErrors = errors }
 
     func setTimelineErrors(_ errors: [any Error]) { timelineErrors = errors }
+
+    func setTurnServers(_ servers: [RemoteIceServer]?) { turnServers = servers }
+
+    func setTurnErrors(_ errors: [any Error]) { turnErrors = errors }
 
     /// An overview of a scene with two tracks.
     static func overview(scene: String = "Main.scene", elementCount: Int? = nil, title: String = "Title")
@@ -205,6 +218,12 @@ actor StubPreviewSource: PreviewSource {
         await record(.unsubscribeTimeline, method: RemoteTimelineMethods.unsubscribe)
     }
 
+    func turnIceServers() async throws -> [RemoteIceServer] {
+        turnRequests += 1
+        if !turnErrors.isEmpty { throw turnErrors.removeFirst() }
+        return turnServers ?? PreviewIceServers.standard
+    }
+
     var timelineCalls: [Call] {
         calls.filter {
             switch $0 {
@@ -220,8 +239,8 @@ actor StubPreviewSource: PreviewSource {
         return stream
     }
 
-    @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer]) -> any PreviewPeer {
-        peers.make()
+    @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer], relayOnly: Bool) -> any PreviewPeer {
+        peers.make(iceServers: iceServers, relayOnly: relayOnly)
     }
 
     var offers: [RemotePreviewOfferParams] {
@@ -358,6 +377,105 @@ struct PreviewModelTests {
         #expect(await source.offers.map(\.connectionId) == ["c1", "c2"])
         #expect(await source.offers.last?.sdp == "offer-2")
         #expect(model.connectionId == "c2")
+    }
+
+    @Test func aConnectionFailureRetriesThroughTurnWithRelayOnly() async throws {
+        let turn = [
+            RemoteIceServer(urls: ["turn:relay.example:3478"], username: "temporary", credential: "secret"),
+            RemoteIceServer(urls: ["stun:stun.example:3478"]),
+        ]
+        await source.setTurnServers(turn)
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        let first = try #require(source.peers.all.first)
+        #expect(first.iceServers == PreviewIceServers.standard)
+        #expect(first.relayOnly == false)
+        let firstOffer = try #require(await source.offers.first)
+        #expect(firstOffer.iceServers == PreviewIceServers.standard)
+        #expect(firstOffer.relayOnly == nil)
+
+        first.emit(.state(.failed))
+        try await waitUntil("the relay offer") { await source.offers.count == 2 }
+        let second = try #require(source.peers.last)
+        #expect(await source.turnRequests == 1)
+        #expect(second.iceServers == turn)
+        #expect(second.relayOnly == true)
+        let relayOffer = try #require(await source.offers.last)
+        #expect(relayOffer.connectionId == "c2")
+        #expect(relayOffer.iceServers == turn)
+        #expect(relayOffer.relayOnly == true)
+    }
+
+    @Test func aTurnConfigurationFailureFallsBackToStunAndTriesTurnAgain() async throws {
+        let turn = [RemoteIceServer(urls: ["turn:relay.example:3478"], username: "u", credential: "p")]
+        await source.setTurnServers(turn)
+        await source.setTurnErrors([RemoteRPCError(code: RemoteErrorCodes.internalError, message: "TURN")])
+        let model = makeModel(retryDelays: [.milliseconds(1), .milliseconds(1)])
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        source.peers.last?.emit(.state(.failed))
+        try await waitUntil("the fallback offer") { await source.offers.count == 2 }
+        #expect(await source.turnRequests == 1)
+        #expect(source.peers.last?.iceServers == PreviewIceServers.standard)
+        #expect(source.peers.last?.relayOnly == false)
+        #expect(await source.offers.last?.relayOnly == nil)
+
+        await source.setTurnErrors([])
+        source.peers.last?.emit(.state(.failed))
+        try await waitUntil("the relay offer") { await source.offers.count == 3 }
+        #expect(await source.turnRequests == 2)
+        #expect(source.peers.last?.iceServers == turn)
+        #expect(source.peers.last?.relayOnly == true)
+        #expect(await source.offers.last?.iceServers == turn)
+    }
+
+    @Test func stunOnlyTurnResultsKeepStunAndDirectMode() async throws {
+        await source.setTurnServers(PreviewIceServers.standard)
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        source.peers.last?.emit(.state(.failed))
+        try await waitUntil("the retry's offer") { await source.offers.count == 2 }
+        #expect(await source.turnRequests == 1)
+        #expect(source.peers.last?.iceServers == PreviewIceServers.standard)
+        #expect(source.peers.last?.relayOnly == false)
+        #expect(await source.offers.last?.iceServers == PreviewIceServers.standard)
+        #expect(await source.offers.last?.relayOnly == nil)
+    }
+
+    @Test func anEncodingFailureAfterTurnConsumesThePreferenceAndRetriesWithStun() async throws {
+        let turn = [RemoteIceServer(urls: ["turn:relay.example:3478"], username: "u", credential: "p")]
+        await source.setTurnServers(turn)
+        let model = makeModel(retryDelays: [.milliseconds(1), .milliseconds(1)])
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        source.peers.last?.emit(.state(.failed))
+        try await waitUntil("the relay offer") { await source.offers.count == 2 }
+        #expect(await source.offers.last?.relayOnly == true)
+
+        await source.send(signal(.error, "c2", message: "encoding-failed"))
+        try await waitUntil("the STUN retry") { await source.offers.count == 3 }
+        #expect(await source.turnRequests == 1)
+        #expect(source.peers.last?.iceServers == PreviewIceServers.standard)
+        #expect(source.peers.last?.relayOnly == false)
+        #expect(await source.offers.last?.relayOnly == nil)
+    }
+
+    @Test func aDesktopSignalingFailureRetriesWithoutAskingForTurn() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        await source.send(signal(.error, "c1", message: "encoding-failed"))
+        try await waitUntil("the retry's offer") { await source.offers.count == 2 }
+        #expect(await source.turnRequests == 0)
+        #expect(await source.offers.last?.relayOnly == nil)
+        #expect(source.peers.last?.relayOnly == false)
     }
 
     @Test func anAutomaticRetryOffersAndCanRetryAgain() async throws {

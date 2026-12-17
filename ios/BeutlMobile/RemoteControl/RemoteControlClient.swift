@@ -22,6 +22,7 @@ final class RemoteControlClient: RemoteControlStatus {
     @ObservationIgnored private let options: RemoteClientOptions
     @ObservationIgnored private let approvalRetry: Duration
     @ObservationIgnored private let backoff: [Duration]
+    @ObservationIgnored private let turnIceServers: @Sendable () async throws -> [RemoteIceServer]
     @ObservationIgnored private var connection: RemoteHostConnection?
     @ObservationIgnored private var sources: [String: RemoteProjectListSource] = [:]
     @ObservationIgnored private var agentSources: [String: RemoteAgentSource] = [:]
@@ -34,12 +35,14 @@ final class RemoteControlClient: RemoteControlStatus {
     init(
         identity: RemoteIdentity, relay: RemoteRelayClient, options: RemoteClientOptions,
         approvalRetry: Duration = .seconds(5),
-        backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30)]
+        backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30)],
+        turnIceServers: @escaping @Sendable () async throws -> [RemoteIceServer] = { PreviewIceServers.standard }
     ) {
         self.identity = identity
         self.relay = relay
         self.approvalRetry = approvalRetry
         self.backoff = backoff
+        self.turnIceServers = turnIceServers
         var options = options
         for capability in [
             RemoteProjectMethods.capability, RemoteThreadMethods.capability, RemoteThreadMethods.writeCapability,
@@ -80,7 +83,10 @@ final class RemoteControlClient: RemoteControlStatus {
         }
         let relay = RemoteRelayClient(key: identity.publicKey, configuration: configuration)
         let options = RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: version))
-        return RemoteControlClient(identity: identity, relay: relay, options: options)
+        return RemoteControlClient(identity: identity, relay: relay, options: options) { [weak account] in
+            guard let account else { throw RemoteTransportClosedError() }
+            return try await account.previewIceServers()
+        }
     }
 
     func setActive(_ isActive: Bool) {
@@ -145,7 +151,7 @@ final class RemoteControlClient: RemoteControlStatus {
     func previewSource(forHost fingerprint: String?) -> any PreviewSource {
         guard let fingerprint else { return EmptyPreviewSource() }
         if let source = previewSources[fingerprint] { return source }
-        let source = RemotePreviewSource(connection: hostConnection(for: fingerprint))
+        let source = RemotePreviewSource(connection: hostConnection(for: fingerprint), turnServers: turnIceServers)
         previewSources[fingerprint] = source
         return source
     }
