@@ -49,6 +49,7 @@ jobs:
             -destination "$DESTINATION" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -resultBundlePath "$RUNNER_TEMP/BeutlMobile.xcresult" \
+            -collect-test-diagnostics never \
             CODE_SIGNING_ALLOWED=NO
       - name: Upload the test results
         if: failure()
