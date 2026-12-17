@@ -44,8 +44,13 @@ xcodebuild build -project BeutlMobile.xcodeproj -scheme BeutlMobile \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
 # Run the unit tests
 xcodebuild test -project BeutlMobile.xcodeproj -scheme BeutlMobile \
-  -destination 'platform=iOS Simulator,name=iPhone 17' CODE_SIGNING_ALLOWED=NO
+  -destination 'platform=iOS Simulator,name=iPhone 17' \
+  -collect-test-diagnostics never \
+  CODE_SIGNING_ALLOWED=NO
 ```
+
+`-collect-test-diagnostics never` skips the simulator's post-test diagnostics collection, which can make a local
+`xcodebuild test` run stay alive long after it printed the test results. CI uses the same flag.
 
 To run it on a device, choose your own team under Signing & Capabilities. The bundle ID is `net.beditor.beutl-mobile`.
 
