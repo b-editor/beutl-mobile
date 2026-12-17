@@ -53,6 +53,7 @@ struct AgentProjectView: View {
     @State private var swipeBase: Double?
     /// The preview's model; it runs while the project is open in the foreground.
     @State private var preview: PreviewModel
+    @State private var annotation = PreviewFrameAnnotation()
     @State private var size: CGSize = .zero
     /// The player's frame in global coordinates where it rests, unmoved by the preview's slide.
     @State private var playerFrame: CGRect?
@@ -216,7 +217,9 @@ struct AgentProjectView: View {
                     // The frame moves with the slide; where it rests is the same at any progress.
                     let rest = frame.offsetBy(dx: -values.previewOffset, dy: 0)
                     if playerFrame.map({ !Self.isClose($0, rest) }) ?? true { playerFrame = rest }
-                }, isOffline: isReadOnly
+                }, isOffline: isReadOnly, annotation: annotation,
+                onAnnotate: isReadOnly ? nil : { beginAnnotation() },
+                onAnnotationDone: { attachment in finishAnnotation(attachment) }
             ) {
                 // Sending switches to the agent with the same settle as the switch, to show the message and reply.
                 if isReadOnly {
@@ -254,7 +257,9 @@ struct AgentProjectView: View {
             Rectangle().fill(BeutlTheme.stroke).frame(width: 1)
             PreviewView(
                 model: preview, isActive: true, liveOpacity: 1, startsFullScreen: startsFullScreen,
-                showsComposer: false, isOffline: isReadOnly
+                showsComposer: false, isOffline: isReadOnly, annotation: annotation,
+                onAnnotate: isReadOnly ? nil : { beginAnnotation() },
+                onAnnotationDone: { attachment in finishAnnotation(attachment) }
             ) {
                 EmptyView()
             }
@@ -269,6 +274,33 @@ struct AgentProjectView: View {
     private static func isClose(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) < 0.5 && abs(a.minY - b.minY) < 0.5 && abs(a.width - b.width) < 0.5
             && abs(a.height - b.height) < 0.5
+    }
+
+    private var sceneSize: CGSize {
+        if let playback = preview.playback,
+           let scene = model.opened?.scenes.first(where: { $0.path == playback.scene }) {
+            return CGSize(width: CGFloat(scene.width), height: CGFloat(scene.height))
+        }
+        if let full = preview.playback?.resolutions.first(where: { $0.resolution == .full }) {
+            return CGSize(width: CGFloat(full.width), height: CGFloat(full.height))
+        }
+        if let scene = project.scene {
+            return CGSize(width: CGFloat(scene.width), height: CGFloat(scene.height))
+        }
+        return .zero
+    }
+
+    private func beginAnnotation() {
+        Task {
+            guard let captured = await preview.captureFrameForAnnotation() else { return }
+            annotation.start(image: captured.image, time: captured.time, sceneSize: sceneSize)
+        }
+    }
+
+    private func finishAnnotation(_ attachment: RemoteFrameAttachment?) {
+        guard let attachment else { return }
+        annotation.isEditing = false
+        model.composerFrame = attachment
     }
 
     /// Plays the settle to `target`. Going to the preview commits at once, so its stream starts during the settle;

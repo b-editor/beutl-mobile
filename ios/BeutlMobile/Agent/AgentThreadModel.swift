@@ -30,6 +30,8 @@ final class AgentThreadModel {
     private(set) var isLoadingEarlier = false
     /// What the composer holds.
     var draft = ""
+    /// A preview frame attached to the message the composer sends, until it is sent or removed.
+    var frame: RemoteFrameAttachment?
     /// A message is on its way to the desktop.
     private(set) var isSending = false
     /// A Stop is on its way to the desktop.
@@ -241,10 +243,12 @@ final class AgentThreadModel {
         guard !text.isEmpty, !isSending else { return false }
         isSending = true
         defer { isSending = false }
+        let frame = frame
         do {
-            let sent = try await source.send(projectId: projectId, threadId: threadId, text: text)
+            let sent = try await source.send(projectId: projectId, threadId: threadId, text: text, frame: frame)
             actionError = nil
             if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
+            if self.frame == frame { self.frame = nil }
             if sent.isQueued == true { queuedMessages += 1 }
             return true
         } catch {

@@ -14,6 +14,9 @@ struct PreviewAgentComposer: View {
                 StatusCapsule(text: error, symbol: "exclamationmark.circle", tint: BeutlTheme.missing,
                               dismiss: dismissError)
             }
+            if let frame = project.composerFrame {
+                FrameAttachmentChip(frame: frame) { project.composerFrame = nil }
+            }
             composer
         }
         .animation(.easeOut(duration: 0.22), value: actionError)

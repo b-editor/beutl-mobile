@@ -157,6 +157,27 @@ final class AgentProjectModel {
         }
     }
 
+    /// The frame attached to what the preview composer sends, kept with the target like its draft.
+    var composerFrame: RemoteFrameAttachment? {
+        get {
+            switch composerTarget {
+            case .thread(let id): threadModel(for: id).frame
+            case .newThread: newThread?.frame
+            case .noThread: nil
+            }
+        }
+        set {
+            switch composerTarget {
+            case .thread(let id): threadModel(for: id).frame = newValue
+            case .newThread: newThread?.frame = newValue
+            case .noThread:
+                guard newValue != nil else { return }
+                beginNewThread()
+                newThread?.frame = newValue
+            }
+        }
+    }
+
     /// Sends the preview composer's text to what the agent screen shows, as its own composer would: to the thread
     /// shown, or by starting the new thread's draft. Returns the screen to show next: the agent once the message is
     /// sent, so its reply can be watched; the preview when the desktop refused it, with the text kept and the reason
@@ -168,7 +189,13 @@ final class AgentProjectModel {
         case .newThread:
             guard let draft = newThread, let id = await draft.start(in: self) else { return .preview }
             // Only while this draft is still the one shown: a later draft keeps its unsent text.
-            if newThread === draft { select(threadId: id) }
+            if newThread === draft {
+                let leftoverDraft = draft.draft
+                let leftoverFrame = draft.frame
+                select(threadId: id)
+                if !leftoverDraft.isEmpty { threadModel(for: id).draft = leftoverDraft }
+                if let leftoverFrame { threadModel(for: id).frame = leftoverFrame }
+            }
             // The thread exists even when its first message was refused; the thread keeps the message and says why.
             return threadModel(for: id).actionError == nil ? .agent : .preview
         case .noThread:

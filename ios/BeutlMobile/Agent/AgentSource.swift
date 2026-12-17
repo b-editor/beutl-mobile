@@ -43,7 +43,8 @@ protocol AgentSource: Sendable {
         -> String
 
     /// `threads/send`: runs a turn with the message, or queues it behind the running turn.
-    func send(projectId: String, threadId: String, text: String) async throws -> RemoteThreadSent
+    func send(projectId: String, threadId: String, text: String, frame: RemoteFrameAttachment?) async throws
+        -> RemoteThreadSent
 
     /// `threads/respondPermission`: answers a permission request. `-32018` once it was answered elsewhere.
     func respondPermission(projectId: String, threadId: String, requestId: String,
@@ -118,7 +119,9 @@ struct EmptyAgentSource: AgentSource {
         throw RemoteNotConnectedError()
     }
 
-    func send(projectId: String, threadId: String, text: String) async throws -> RemoteThreadSent {
+    func send(projectId: String, threadId: String, text: String, frame: RemoteFrameAttachment?) async throws
+        -> RemoteThreadSent
+    {
         throw RemoteNotConnectedError()
     }
 
@@ -172,4 +175,3 @@ enum AgentActionError {
         }
     }
 }
-

@@ -133,7 +133,7 @@ struct OfflineSourceTests {
         #expect(try await agent.listThreads(projectId: "p") == [threadOne])
         #expect(try await agent.history(projectId: "p", threadId: "th", before: nil, maxTurns: nil) == latest)
         await #expect(throws: RemoteHostOfflineError.self) {
-            _ = try await agent.send(projectId: "p", threadId: "th", text: "hello")
+            _ = try await agent.send(projectId: "p", threadId: "th", text: "hello", frame: nil)
         }
         await connection.stop()
         await relayClient.setActive(false)

@@ -101,6 +101,55 @@ struct PreviewComposerTests {
         #expect(await source.actions.isEmpty)
     }
 
+    @Test func attachesTheMarkedFrameToTheMessageAndClearsItAfterSending() async {
+        let source = source()
+        let model = await opened(source)
+        let rectangle = RemoteFrameRectangle(x: 120, y: 80, width: 640, height: 360)
+        let frame = RemoteFrameAttachment(time: 12.5, jpeg: "anBn", rectangle: rectangle)
+        model.composerFrame = frame
+        model.composerDraft = "Tighten this area"
+
+        #expect(model.composerFrame == frame)
+        #expect(await model.sendFromComposer() == .agent)
+        #expect(await source.sentFrames == [frame])
+        #expect(model.composerFrame == nil)
+        #expect(model.composerDraft.isEmpty)
+
+        model.beginNewThread()
+        await model.newThread?.load()
+        model.newThread?.choose(providerId: "codex", modelId: "gpt-6.2")
+        model.composerFrame = frame
+        model.composerDraft = "Start with this frame"
+        #expect(await model.sendFromComposer() == .agent)
+        #expect(await source.sentFrames == [frame, frame])
+        #expect(model.composerFrame == nil)
+    }
+
+    @Test func startsANewThreadWithTheFrameSubmittedBeforeALaterEdit() async {
+        let source = source()
+        let model = await opened(source)
+        model.beginNewThread()
+        let draft = try! #require(model.newThread)
+        await draft.load()
+        draft.choose(providerId: "codex", modelId: "gpt-6.2")
+        let submitted = RemoteFrameAttachment(time: 1, jpeg: "anBn")
+        let later = RemoteFrameAttachment(time: 2, jpeg: "YmNk")
+        draft.draft = "Start with this frame"
+        draft.frame = submitted
+        await source.holdActions()
+        let sending = Task { await model.sendFromComposer() }
+        while !(await source.hasHeldActions) {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        draft.frame = later
+        await source.releaseActions()
+
+        #expect(await sending.value == .agent)
+        #expect(await source.sentFrames == [submitted])
+        #expect(model.selection == .thread("new-thread-1"))
+        #expect(model.composerFrame == later)
+    }
+
     @Test func staysOnThePreviewWhenTheDesktopRefuses() async {
         let source = source()
         let model = await opened(source)

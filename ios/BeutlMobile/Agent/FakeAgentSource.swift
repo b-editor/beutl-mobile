@@ -42,6 +42,8 @@ actor FakeAgentSource: AgentSource {
     private(set) var historyRequests: [RemoteThreadHistoryParams] = []
     /// The actions taken, in order.
     private(set) var actions: [Action] = []
+    /// Frames attached to messages sent, in order.
+    private(set) var sentFrames: [RemoteFrameAttachment] = []
     /// The providers `agents/providers` lists.
     var agentProviders: RemoteAgentProviders
     /// When set, the next action throws it instead of running, as a desktop that refuses it.
@@ -200,10 +202,13 @@ actor FakeAgentSource: AgentSource {
     }
 
     /// Starts a turn with the message, or queues it behind the running turn (which the fake never starts).
-    func send(projectId: String, threadId: String, text: String) async throws -> RemoteThreadSent {
+    func send(projectId: String, threadId: String, text: String, frame: RemoteFrameAttachment?) async throws
+        -> RemoteThreadSent
+    {
         try await takeAction()
         guard let thread = thread(projectId, threadId) else { throw Self.noThread }
         actions.append(.send(threadId: threadId, text: text))
+        if let frame { sentFrames.append(frame) }
         if thread.isRunning { return RemoteThreadSent(isQueued: true) }
         startedTurns += 1
         let turn = FakeTurn(threadId: threadId, turnId: "sent-\(startedTurns)", at: .now)
@@ -408,6 +413,8 @@ actor FakeAgentSource: AgentSource {
     func holdActions() {
         isHoldingActions = true
     }
+
+    var hasHeldActions: Bool { !heldActions.isEmpty }
 
     func releaseActions() {
         isHoldingActions = false
