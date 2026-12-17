@@ -43,7 +43,7 @@ final class PreviewFrameAnnotation {
     /// Builds the protocol attachment: a base64 JPEG, the scene time, and the rectangle in scene pixels.
     func makeAttachment() -> RemoteFrameAttachment? {
         guard let image,
-              let data = image.jpegData(compressionQuality: 0.8),
+              let data = Self.encodeJpeg(image),
               !data.isEmpty else {
             error = String(localized: "The frame could not be captured.")
             return nil
@@ -58,6 +58,34 @@ final class PreviewFrameAnnotation {
         }
         error = nil
         return RemoteFrameAttachment(time: time, jpeg: data.base64EncodedString(), rectangle: rectangle)
+    }
+
+    // Keeps the decoded JPEG within the desktop's 64 KiB limit, leaving room for base64 and text in one message.
+    private static func encodeJpeg(_ image: UIImage) -> Data? {
+        let maxBytes = 64 * 1024
+        for quality in [0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2] {
+            if let data = image.jpegData(compressionQuality: quality), data.count <= maxBytes {
+                return data
+            }
+        }
+        let longest = max(image.size.width, image.size.height)
+        guard longest > 0 else { return nil }
+        let scale = min(1, 480 / longest)
+        let target = CGSize(
+            width: max(1, (image.size.width * scale).rounded()),
+            height: max(1, (image.size.height * scale).rounded()))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let resized = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
+        for quality in [0.7, 0.5, 0.3, 0.2] {
+            if let data = resized.jpegData(compressionQuality: quality), data.count <= maxBytes {
+                return data
+            }
+        }
+        return nil
     }
 }
 

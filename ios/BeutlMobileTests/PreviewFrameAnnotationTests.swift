@@ -36,4 +36,25 @@ struct PreviewFrameAnnotationTests {
         #expect(session.image == nil)
         #expect(session.region == nil)
     }
+
+    @Test func encodesLargeNoisyFramesWithinTheDesktopLimit() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let large = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 1200), format: format).image { context in
+            for y in stride(from: 0, to: 1200, by: 20) {
+                for x in stride(from: 0, to: 1200, by: 20) {
+                    let hue = CGFloat((x * 31 + y * 17) % 360) / 360
+                    UIColor(hue: hue, saturation: 1, brightness: 1, alpha: 1).setFill()
+                    context.fill(CGRect(x: x, y: y, width: 20, height: 20))
+                }
+            }
+        }
+        let session = PreviewFrameAnnotation()
+        session.start(image: large, time: 2, sceneSize: CGSize(width: 1920, height: 1080))
+
+        let attachment = try #require(session.makeAttachment())
+        let jpeg = try #require(Data(base64Encoded: attachment.jpeg))
+        #expect(jpeg.count <= 64 * 1024)
+        #expect(UIImage(data: jpeg) != nil)
+    }
 }
