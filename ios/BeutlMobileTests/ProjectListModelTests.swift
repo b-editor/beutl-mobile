@@ -260,6 +260,32 @@ struct ProjectListModelTests {
         #expect(!model.isCreatingProject)
     }
 
+    @Test func templateLoadingErrorsStayVisibleWithCachedTemplates() async {
+        let source = FakeProjectListSource(projects: [])
+        let model = ProjectListModel(source: source)
+        await model.loadTemplates()
+        #expect(!model.templates.isEmpty)
+
+        await source.setTemplateError(URLError(.notConnectedToInternet))
+        await model.loadTemplates()
+
+        #expect(!model.templates.isEmpty)
+        #expect(model.templateError != nil)
+    }
+
+    @Test func keepsTheCreatedProjectWhenListingFailsAfterCreation() async throws {
+        let source = FakeProjectListSource(projects: [])
+        let model = ProjectListModel(source: source)
+        await model.refresh()
+        await source.setListError(URLError(.notConnectedToInternet))
+
+        let created = try #require(await model.createProject(templateId: "builtin:square", name: "Offline Cut"))
+
+        #expect(model.projects[created.id] == created)
+        #expect(model.order.first == created.id)
+        #expect(model.loadState == .loaded)
+    }
+
     // MARK: Thumbnails
 
     @Test func cachesThumbnailsByVersionAndSize() async {

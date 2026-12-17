@@ -50,31 +50,37 @@ struct NewProjectSheet: View {
                                     .foregroundStyle(BeutlTheme.textSecondary)
                             }
                         }
-                    } else if let error = model.templateError, model.templates.isEmpty {
+                    }
+                    if let error = model.templateError {
                         Section {
                             VStack(alignment: .leading, spacing: 10) {
                                 Label(error, systemImage: "exclamationmark.triangle.fill")
                                     .foregroundStyle(BeutlTheme.missing)
                                 Button("Try Again") {
-                                    Task { await model.loadTemplates() }
+                                    Task { await loadTemplatesAndSelectDefault() }
                                 }
                                 .buttonStyle(.glassProminent)
                             }
                         }
-                    } else {
-                        if !builtInTemplates.isEmpty {
-                            Section("Templates") {
-                                ForEach(builtInTemplates, id: \.id) { template in
-                                    templateRow(template)
-                                }
+                    }
+                    if !builtInTemplates.isEmpty {
+                        Section("Templates") {
+                            ForEach(builtInTemplates, id: \.id) { template in
+                                templateRow(template)
                             }
                         }
-                        if !userTemplates.isEmpty {
-                            Section("My Templates") {
-                                ForEach(userTemplates, id: \.id) { template in
-                                    templateRow(template)
-                                }
+                    }
+                    if !userTemplates.isEmpty {
+                        Section("My Templates") {
+                            ForEach(userTemplates, id: \.id) { template in
+                                templateRow(template)
                             }
+                        }
+                    }
+                    if model.templates.isEmpty && !model.isLoadingTemplates && model.templateError == nil {
+                        Section {
+                            Text("No project templates were found on the desktop.")
+                                .foregroundStyle(BeutlTheme.textSecondary)
                         }
                     }
 
@@ -102,11 +108,7 @@ struct NewProjectSheet: View {
             }
             .task {
                 guard !isOffline else { return }
-                await model.loadTemplates()
-                if selectedTemplateId == nil {
-                    selectedTemplateId = model.templates.first(where: { $0.id == "builtin:landscape-hd" })?.id
-                        ?? model.templates.first?.id
-                }
+                await loadTemplatesAndSelectDefault()
             }
         }
         .interactiveDismissDisabled(isSubmitting)
@@ -169,5 +171,15 @@ struct NewProjectSheet: View {
             onCreated(project)
             dismiss()
         }
+    }
+
+    private func loadTemplatesAndSelectDefault() async {
+        await model.loadTemplates()
+        if let selected = selectedTemplateId,
+           model.templates.contains(where: { $0.id == selected }) {
+            return
+        }
+        selectedTemplateId = model.templates.first(where: { $0.id == "builtin:landscape-hd" })?.id
+            ?? model.templates.first?.id
     }
 }

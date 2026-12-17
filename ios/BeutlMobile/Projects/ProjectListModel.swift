@@ -116,7 +116,8 @@ final class ProjectListModel {
         }
     }
 
-    /// Creates a project from a template on the host, lists the projects again and returns the new one.
+    /// Creates a project from a template on the host, stores the returned project for navigation, and refreshes the
+    /// list in the background.
     func createProject(templateId: String, name: String?) async -> RemoteProject? {
         guard !isCreatingProject else { return nil }
         isCreatingProject = true
@@ -124,7 +125,8 @@ final class ProjectListModel {
         defer { isCreatingProject = false }
         do {
             let project = try await source.createProject(templateId: templateId, name: name)
-            await refresh()
+            storeCreatedProject(project)
+            Task { await refresh() }
             return project
         } catch is CancellationError {
             return nil
@@ -132,6 +134,15 @@ final class ProjectListModel {
             createError = error.localizedDescription
             return nil
         }
+    }
+
+    // The creation response is authoritative for navigation: keep the project even when a later list fails or is
+    // stale, and let the background refresh reconcile the rest of the list.
+    private func storeCreatedProject(_ project: RemoteProject) {
+        projects[project.id] = project
+        order.removeAll { $0 == project.id }
+        order.insert(project.id, at: 0)
+        loadState = .loaded
     }
 
     /// The rows to show: active projects on top, then the recent ones, filtered by the search.

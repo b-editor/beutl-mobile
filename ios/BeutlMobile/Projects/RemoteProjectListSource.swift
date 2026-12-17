@@ -148,7 +148,8 @@ actor RemoteProjectListSource: ProjectListSource {
     func createProject(templateId: String, name: String?) async throws -> RemoteProject {
         let params = try JSONValue.encode(RemoteProjectCreateParams(templateId: templateId, name: name))
         let result = try await call(
-            RemoteProjectCreateMethods.create, params: params, capability: RemoteProjectCreateMethods.capability)
+            RemoteProjectCreateMethods.create, params: params, capability: RemoteProjectCreateMethods.capability,
+            retry: false)
         let created = try decode(RemoteProjectCreated.self, from: result, method: RemoteProjectCreateMethods.create)
         known.insert(created.project.id)
         return created.project
@@ -176,7 +177,7 @@ actor RemoteProjectListSource: ProjectListSource {
     /// the next one.
     private func call(
         _ method: String, params: JSONValue?,
-        capability: String = RemoteProjectMethods.capability
+        capability: String = RemoteProjectMethods.capability, retry: Bool = true
     ) async throws -> JSONValue {
         while true {
             try await waitUntilConnected()
@@ -184,8 +185,11 @@ actor RemoteProjectListSource: ProjectListSource {
                 guard await session.supports(capability) else { throw RemoteProjectsUnsupportedError() }
                 do {
                     return try await session.request(method, params: params)
-                } catch is RemoteSessionClosedError {}
+                } catch let error as RemoteSessionClosedError {
+                    if !retry { throw error }
+                }
             }
+            if !retry { throw RemoteNotConnectedError() }
             // The state still says connected while the connection moves to a new session.
             try await Task.sleep(for: retryDelay)
         }
