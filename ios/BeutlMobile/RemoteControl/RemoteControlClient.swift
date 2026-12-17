@@ -22,6 +22,7 @@ final class RemoteControlClient: RemoteControlStatus {
     @ObservationIgnored private let options: RemoteClientOptions
     @ObservationIgnored private let approvalRetry: Duration
     @ObservationIgnored private let backoff: [Duration]
+    @ObservationIgnored private let cache: RemoteCacheStore?
     @ObservationIgnored private let turnIceServers: @Sendable () async throws -> [RemoteIceServer]
     @ObservationIgnored private var connection: RemoteHostConnection?
     @ObservationIgnored private var sources: [String: RemoteProjectListSource] = [:]
@@ -36,12 +37,14 @@ final class RemoteControlClient: RemoteControlStatus {
         identity: RemoteIdentity, relay: RemoteRelayClient, options: RemoteClientOptions,
         approvalRetry: Duration = .seconds(5),
         backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30)],
+        cache: RemoteCacheStore? = nil,
         turnIceServers: @escaping @Sendable () async throws -> [RemoteIceServer] = { PreviewIceServers.standard }
     ) {
         self.identity = identity
         self.relay = relay
         self.approvalRetry = approvalRetry
         self.backoff = backoff
+        self.cache = cache
         self.turnIceServers = turnIceServers
         var options = options
         for capability in [
@@ -83,7 +86,8 @@ final class RemoteControlClient: RemoteControlStatus {
         }
         let relay = RemoteRelayClient(key: identity.publicKey, configuration: configuration)
         let options = RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: version))
-        return RemoteControlClient(identity: identity, relay: relay, options: options) { [weak account] in
+        return RemoteControlClient(identity: identity, relay: relay, options: options, cache: .shared) {
+            [weak account] in
             guard let account else { throw RemoteTransportClosedError() }
             return try await account.previewIceServers()
         }
@@ -135,7 +139,7 @@ final class RemoteControlClient: RemoteControlStatus {
     func projectSource(forHost fingerprint: String?) -> any ProjectListSource {
         guard let fingerprint else { return EmptyProjectListSource() }
         if let source = sources[fingerprint] { return source }
-        let source = RemoteProjectListSource(connection: hostConnection(for: fingerprint))
+        let source = RemoteProjectListSource(connection: hostConnection(for: fingerprint), cache: cache)
         sources[fingerprint] = source
         return source
     }
@@ -143,7 +147,7 @@ final class RemoteControlClient: RemoteControlStatus {
     func agentSource(forHost fingerprint: String?) -> any AgentSource {
         guard let fingerprint else { return EmptyAgentSource() }
         if let source = agentSources[fingerprint] { return source }
-        let source = RemoteAgentSource(connection: hostConnection(for: fingerprint))
+        let source = RemoteAgentSource(connection: hostConnection(for: fingerprint), cache: cache)
         agentSources[fingerprint] = source
         return source
     }

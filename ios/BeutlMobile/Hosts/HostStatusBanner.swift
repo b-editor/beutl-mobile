@@ -80,7 +80,7 @@ struct HostStatusBanner: View {
             return Content(
                 symbol: "moon.zzz", tint: .secondary,
                 title: String(localized: "\(name) is offline"),
-                message: String(localized: "Open Beutl on the desktop to control it from here. \(HostText.summary(host))."))
+                message: String(localized: "Showing saved projects and threads. Open Beutl on the desktop to control it from here. \(HostText.summary(host))."))
         case .connected:
             return nil
         }

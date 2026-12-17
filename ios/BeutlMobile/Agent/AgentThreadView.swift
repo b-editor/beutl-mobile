@@ -9,6 +9,8 @@ struct AgentThreadView: View {
     var threadModelName: String?
     /// The provider the thread runs on, from the project's threads, for the model control's mark.
     var threadProviderId: String?
+    /// The desktop is offline: this is a saved conversation, shown without the composer or request actions.
+    var isReadOnly = false
     /// Disclosure rows the user opened (finished turns, thoughts, tool calls, groups).
     @State private var expanded: Set<String> = FakeData.expandedRows
     /// Where the transcript is scrolled, so it can be put back on its end.
@@ -121,7 +123,7 @@ struct AgentThreadView: View {
         let question = model.pendingQuestion
         let permissions = model.pendingPermissions
         VStack(spacing: 12) {
-            if let permission = permissions.first {
+            if !isReadOnly, let permission = permissions.first {
                 ApprovalCard(model: model, request: permission, waiting: permissions.count)
                     .id(permission.requestId)
                     .padding(.horizontal, 16)
@@ -135,7 +137,12 @@ struct AgentThreadView: View {
                 StatusCapsule(text: error, symbol: "exclamationmark.circle", tint: BeutlTheme.missing,
                               dismiss: { model.actionError = nil })
             }
-            if let question {
+            if isReadOnly {
+                StatusCapsule(
+                    text: String(localized: "Desktop is offline. Showing a saved copy of this conversation."),
+                    symbol: "moon.zzz")
+                    .padding(.horizontal, 16)
+            } else if let question {
                 QuestionCard(model: model, request: question)
                     .id(question.requestId)
                     .padding(.horizontal, 16)

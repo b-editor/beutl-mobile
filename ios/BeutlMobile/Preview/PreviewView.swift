@@ -14,6 +14,8 @@ import SwiftUI
 struct PreviewView<Composer: View>: View {
     let model: PreviewModel
     var isActive = true
+    /// The desktop is offline: this shows a cached project, so the stream cannot run.
+    var isOffline = false
     /// How much of the live video shows over the shared picture.
     var liveOpacity = 1.0
     /// Whether the bottom composer is shown; false beside the agent on iPad, which has its own composer.
@@ -29,13 +31,14 @@ struct PreviewView<Composer: View>: View {
 
     init(
         model: PreviewModel, isActive: Bool = true, liveOpacity: Double = 1, startsFullScreen: Bool = false,
-        showsComposer: Bool = true, onPlayerFrame: ((CGRect) -> Void)? = nil,
+        showsComposer: Bool = true, onPlayerFrame: ((CGRect) -> Void)? = nil, isOffline: Bool = false,
         @ViewBuilder composer: () -> Composer
     ) {
         self.model = model
         self.composer = composer()
         self.onPlayerFrame = onPlayerFrame
         self.isActive = isActive
+        self.isOffline = isOffline
         self.liveOpacity = liveOpacity
         self.showsComposer = showsComposer
         _isFullScreen = State(initialValue: startsFullScreen)
@@ -43,7 +46,8 @@ struct PreviewView<Composer: View>: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            PreviewStage(model: model, pictureOpacity: liveOpacity, showsStatus: isActive)
+            PreviewStage(
+                model: model, pictureOpacity: liveOpacity, showsStatus: isActive, isOffline: isOffline)
                 .clipShape(
                     RoundedRectangle(cornerRadius: ProjectSwitchTransition.playerCornerRadius, style: .continuous))
                 .overlay {
@@ -84,7 +88,7 @@ struct PreviewView<Composer: View>: View {
         .frame(maxWidth: 1000)
         .frame(maxWidth: .infinity)
         .fullScreenCover(isPresented: $isFullScreen) {
-            PreviewFullScreenView(model: model)
+            PreviewFullScreenView(model: model, isOffline: isOffline)
         }
     }
 }
@@ -96,6 +100,7 @@ struct PreviewStage: View {
     /// the project screen's shared picture.
     var pictureOpacity: Double?
     var showsStatus = true
+    var isOffline = false
 
     var body: some View {
         ZStack {
@@ -114,7 +119,7 @@ struct PreviewStage: View {
                 PreviewPictureView(model: model)
             }
             if showsStatus {
-                PreviewStatusOverlay(model: model)
+                PreviewStatusOverlay(model: model, isOffline: isOffline)
             }
         }
         .aspectRatio(model.aspectRatio, contentMode: .fit)
@@ -140,10 +145,21 @@ struct PreviewPictureView: View {
 /// Connecting, or why there is no picture.
 private struct PreviewStatusOverlay: View {
     let model: PreviewModel
+    var isOffline = false
 
     var body: some View {
         Group {
-            if case .failed(let message) = model.loadState {
+            if isOffline {
+                VStack(spacing: 8) {
+                    Image(systemName: "moon.zzz")
+                        .font(.title2)
+                        .foregroundStyle(.white.opacity(0.7))
+                    Text("Desktop is offline. Preview is unavailable.")
+                        .font(.footnote)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white.opacity(0.85))
+                }
+            } else if case .failed(let message) = model.loadState {
                 failure(message)
             } else if case .failed(let message) = model.stream {
                 failure(message)
@@ -365,6 +381,7 @@ enum PreviewSceneName {
 /// The picture filling the screen. A tap shows or hides the controls; while playing they hide by themselves.
 struct PreviewFullScreenView: View {
     let model: PreviewModel
+    var isOffline = false
     @Environment(\.dismiss) private var dismiss
     @State private var showsControls = true
     @State private var hideTask: Task<Void, Never>?
@@ -372,7 +389,7 @@ struct PreviewFullScreenView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            PreviewStage(model: model)
+            PreviewStage(model: model, isOffline: isOffline)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { setControls(!showsControls) }

@@ -42,6 +42,8 @@ enum AgentProjectLayout {
 /// quality for the visible preview.
 struct AgentProjectView: View {
     let project: RemoteProject
+    /// The desktop is offline: cached projects and conversations are shown read-only.
+    let isReadOnly: Bool
     @State private var model: AgentProjectModel
     /// The screen committed to: it runs the preview and names the bar.
     @State private var mode: ProjectMode
@@ -66,9 +68,10 @@ struct AgentProjectView: View {
     init(
         project: RemoteProject, source: any AgentSource, backdrop: any AgentBackdropSource, threadId: String? = nil,
         previewSource: any PreviewSource = EmptyPreviewSource(), mode: ProjectMode = .agent,
-        startsFullScreen: Bool = false, frozenProgress: Double? = nil
+        startsFullScreen: Bool = false, frozenProgress: Double? = nil, isReadOnly: Bool = false
     ) {
         self.project = project
+        self.isReadOnly = isReadOnly
         _model = State(initialValue: AgentProjectModel(projectId: project.id, source: source, threadId: threadId))
         let mode = frozenProgress.map { ProjectSwitchTransition.settledMode(progress: $0, velocity: 0) } ?? mode
         _mode = State(initialValue: mode)
@@ -84,7 +87,7 @@ struct AgentProjectView: View {
 
     /// Whether the preview's stream should run: while the project is open and the app is in the foreground.
     private var previewRuns: Bool {
-        scenePhase != .background && model.loadState == .loaded
+        scenePhase != .background && model.loadState == .loaded && !isReadOnly
     }
 
     /// The quality the preview's stream should ask for: full while the preview is visible (including the iPad split).
@@ -179,7 +182,7 @@ struct AgentProjectView: View {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("New Thread", systemImage: "square.and.pencil") { model.beginNewThread() }
-                        .disabled(model.loadState != .loaded || model.selection == .newThread)
+                        .disabled(model.loadState != .loaded || model.selection == .newThread || isReadOnly)
                 }
             }
         }
@@ -213,12 +216,20 @@ struct AgentProjectView: View {
                     // The frame moves with the slide; where it rests is the same at any progress.
                     let rest = frame.offsetBy(dx: -values.previewOffset, dy: 0)
                     if playerFrame.map({ !Self.isClose($0, rest) }) ?? true { playerFrame = rest }
-                }
+                }, isOffline: isReadOnly
             ) {
                 // Sending switches to the agent with the same settle as the switch, to show the message and reply.
-                PreviewAgentComposer(project: model) { settle(on: .agent) }
-                    .frame(maxWidth: sizeClass == .regular ? 960 : .infinity)
-                    .frame(maxWidth: .infinity)
+                if isReadOnly {
+                    StatusCapsule(
+                        text: String(localized: "Desktop is offline. Preview is unavailable."),
+                        symbol: "moon.zzz")
+                        .frame(maxWidth: sizeClass == .regular ? 960 : .infinity)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    PreviewAgentComposer(project: model) { settle(on: .agent) }
+                        .frame(maxWidth: sizeClass == .regular ? 960 : .infinity)
+                        .frame(maxWidth: .infinity)
+                }
             }
                 .id(ObjectIdentifier(preview))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -243,7 +254,7 @@ struct AgentProjectView: View {
             Rectangle().fill(BeutlTheme.stroke).frame(width: 1)
             PreviewView(
                 model: preview, isActive: true, liveOpacity: 1, startsFullScreen: startsFullScreen,
-                showsComposer: false
+                showsComposer: false, isOffline: isReadOnly
             ) {
                 EmptyView()
             }
@@ -279,11 +290,15 @@ struct AgentProjectView: View {
         case .thread(let id):
             AgentThreadView(
                 model: model.threadModel(for: id), threadModelName: model.thread(id)?.model,
-                threadProviderId: model.thread(id)?.provider)
+                threadProviderId: model.thread(id)?.provider, isReadOnly: isReadOnly)
                 .environment(\.agentFrameRate, projectFrameRate)
                 .id(id)
         case .newThread:
-            if let draft = model.newThread {
+            if isReadOnly {
+                ContentUnavailableView(
+                    "No Saved Threads", systemImage: "moon.zzz",
+                    description: Text("This project’s threads will appear when the desktop is back."))
+            } else if let draft = model.newThread {
                 AgentNewThreadView(model: draft, project: model) { [weak draft] id in
                     // Only while this draft is still the one shown: a later draft keeps its unsent text.
                     if let draft, model.newThread === draft { model.select(threadId: id) }
@@ -362,6 +377,7 @@ struct AgentProjectView: View {
     private var threadMenu: some View {
         Section {
             Button("New Thread", systemImage: "square.and.pencil") { model.beginNewThread() }
+                .disabled(isReadOnly)
         }
         Section {
             threadRows
@@ -378,6 +394,7 @@ struct AgentProjectView: View {
     private var splitMenu: some View {
         Section {
             Button("New Thread", systemImage: "square.and.pencil") { model.beginNewThread() }
+                .disabled(isReadOnly)
         }
         Section("Threads") {
             threadRows

@@ -11,6 +11,7 @@ struct ProjectListView: View {
     @State private var path: [ProjectRoute] = []
     private var selected: ProjectRoute? { path.last }
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(HostDirectory.self) private var directory
     private let agent: any AgentSource
     private let preview: any PreviewSource
 
@@ -79,7 +80,8 @@ struct ProjectListView: View {
                     thumbnails: model.thumbnails, projectId: project.id,
                     version: project.thumbnailVersion),
                 threadId: route.threadId, previewSource: preview, mode: route.mode,
-                startsFullScreen: route.startsFullScreen, frozenProgress: route.frozenProgress)
+                startsFullScreen: route.startsFullScreen, frozenProgress: route.frozenProgress,
+                isReadOnly: directory.selectedHost?.isOnline == false)
         } else if model.loadState == .loading {
             ProgressView()
         } else {
