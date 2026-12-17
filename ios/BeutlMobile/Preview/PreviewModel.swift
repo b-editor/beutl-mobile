@@ -473,10 +473,17 @@ final class PreviewModel {
         stream = .connecting
         var servers = iceServers
         var relayOnly = false
-        if turnNeeded {
+        let tryTurn = turnNeeded
+        turnNeeded = false
+        if tryTurn {
             do {
                 let turn = try await source.turnIceServers()
-                if !turn.isEmpty {
+                let hasRelay = turn.contains { server in
+                    server.urls.contains { url in
+                        url.hasPrefix("turn:") || url.hasPrefix("turns:")
+                    }
+                }
+                if hasRelay {
                     servers = turn
                     relayOnly = true
                 }

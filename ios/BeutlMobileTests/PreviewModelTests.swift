@@ -432,6 +432,40 @@ struct PreviewModelTests {
         #expect(await source.offers.last?.iceServers == turn)
     }
 
+    @Test func stunOnlyTurnResultsKeepStunAndDirectMode() async throws {
+        await source.setTurnServers(PreviewIceServers.standard)
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        source.peers.last?.emit(.state(.failed))
+        try await waitUntil("the retry's offer") { await source.offers.count == 2 }
+        #expect(await source.turnRequests == 1)
+        #expect(source.peers.last?.iceServers == PreviewIceServers.standard)
+        #expect(source.peers.last?.relayOnly == false)
+        #expect(await source.offers.last?.iceServers == PreviewIceServers.standard)
+        #expect(await source.offers.last?.relayOnly == nil)
+    }
+
+    @Test func anEncodingFailureAfterTurnConsumesThePreferenceAndRetriesWithStun() async throws {
+        let turn = [RemoteIceServer(urls: ["turn:relay.example:3478"], username: "u", credential: "p")]
+        await source.setTurnServers(turn)
+        let model = makeModel(retryDelays: [.milliseconds(1), .milliseconds(1)])
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        source.peers.last?.emit(.state(.failed))
+        try await waitUntil("the relay offer") { await source.offers.count == 2 }
+        #expect(await source.offers.last?.relayOnly == true)
+
+        await source.send(signal(.error, "c2", message: "encoding-failed"))
+        try await waitUntil("the STUN retry") { await source.offers.count == 3 }
+        #expect(await source.turnRequests == 1)
+        #expect(source.peers.last?.iceServers == PreviewIceServers.standard)
+        #expect(source.peers.last?.relayOnly == false)
+        #expect(await source.offers.last?.relayOnly == nil)
+    }
+
     @Test func aDesktopSignalingFailureRetriesWithoutAskingForTurn() async throws {
         let model = makeModel()
         let task = try await start(model)
