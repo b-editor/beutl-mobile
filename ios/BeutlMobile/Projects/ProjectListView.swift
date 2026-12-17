@@ -9,6 +9,7 @@ struct ProjectListView: View {
     /// The open project: pushed on a phone, beside the sidebar on an iPad. One state for both, so the project stays
     /// open when the window changes width.
     @State private var path: [ProjectRoute] = []
+    @State private var showingNewProject = false
     private var selected: ProjectRoute? { path.last }
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(HostDirectory.self) private var directory
@@ -67,8 +68,21 @@ struct ProjectListView: View {
             // The desktop this list comes from, switching to another one, and why its
             // projects cannot be shown (#4).
             .safeAreaInset(edge: .top) { HostStatusBanner() }
-            .toolbar { ToolbarItem(placement: .topBarLeading) { HostPicker() } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { HostPicker() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("New Project", systemImage: "plus") { showingNewProject = true }
+                        .disabled(directory.selectedHost?.isOnline == false)
+                        .accessibilityLabel("New Project")
+                }
+            }
             .searchable(text: $model.searchText, prompt: "Search projects")
+            .sheet(isPresented: $showingNewProject) {
+                NewProjectSheet(model: model, isOffline: directory.selectedHost?.isOnline == false) { project in
+                    showingNewProject = false
+                    path = [ProjectRoute(id: project.id)]
+                }
+            }
     }
 
     @ViewBuilder

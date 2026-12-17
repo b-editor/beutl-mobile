@@ -43,6 +43,14 @@ final class ProjectListModel {
     private(set) var order: [String] = []
     /// Filters the list by name.
     var searchText = ""
+    /// The templates the new-project sheet offers.
+    private(set) var templates: [RemoteProjectTemplate] = []
+    private(set) var isLoadingTemplates = false
+    /// Why templates could not be listed, until dismissed or loaded again.
+    var templateError: String?
+    private(set) var isCreatingProject = false
+    /// Why the last project creation failed, until dismissed or retried.
+    var createError: String?
 
     init(source: any ProjectListSource) {
         self.source = source
@@ -92,6 +100,38 @@ final class ProjectListModel {
         // The host sends changes only after a list succeeded, such as the source's own list after the desktop
         // started a new session, so the list is current even if the first load failed.
         loadState = .loaded
+    }
+
+    /// Lists the project templates for the new-project sheet.
+    func loadTemplates() async {
+        guard !isLoadingTemplates else { return }
+        isLoadingTemplates = true
+        templateError = nil
+        defer { isLoadingTemplates = false }
+        do {
+            templates = try await source.templates()
+        } catch is CancellationError {
+        } catch {
+            templateError = error.localizedDescription
+        }
+    }
+
+    /// Creates a project from a template on the host, lists the projects again and returns the new one.
+    func createProject(templateId: String, name: String?) async -> RemoteProject? {
+        guard !isCreatingProject else { return nil }
+        isCreatingProject = true
+        createError = nil
+        defer { isCreatingProject = false }
+        do {
+            let project = try await source.createProject(templateId: templateId, name: name)
+            await refresh()
+            return project
+        } catch is CancellationError {
+            return nil
+        } catch {
+            createError = error.localizedDescription
+            return nil
+        }
     }
 
     /// The rows to show: active projects on top, then the recent ones, filtered by the search.

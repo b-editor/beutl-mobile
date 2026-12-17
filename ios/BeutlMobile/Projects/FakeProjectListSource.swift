@@ -5,6 +5,7 @@ import UIKit
 /// app until the remote control client lands.
 actor FakeProjectListSource: ProjectListSource {
     private(set) var projects: [RemoteProject]
+    private(set) var templates: [RemoteProjectTemplate]
     /// The thumbnail version of each project the fake can draw a picture for.
     private var thumbnailHues: [String: Double]
     private var continuations: [UUID: AsyncStream<RemoteProjectsChanged>.Continuation] = [:]
@@ -15,9 +16,22 @@ actor FakeProjectListSource: ProjectListSource {
     private(set) var listCount = 0
     /// When set, `projects/list` throws it.
     var listError: (any Error)?
+    /// When set, `projects/templates` throws it.
+    var templateError: (any Error)?
+    /// When set, `projects/create` throws it.
+    var createError: (any Error)?
+    /// How many times `projects/templates` was called.
+    private(set) var templateRequests = 0
+    /// Every `projects/create` request, in order.
+    private(set) var createRequests: [RemoteProjectCreateParams] = []
+    private var createdProjects = 0
 
-    init(projects: [RemoteProject], thumbnailHues: [String: Double] = [:]) {
+    init(
+        projects: [RemoteProject], thumbnailHues: [String: Double] = [:],
+        templates: [RemoteProjectTemplate] = FakeProjectListSource.sampleTemplates
+    ) {
         self.projects = projects
+        self.templates = templates
         self.thumbnailHues = thumbnailHues
     }
 
@@ -53,6 +67,52 @@ actor FakeProjectListSource: ProjectListSource {
         return stream
     }
 
+    func templates() async throws -> [RemoteProjectTemplate] {
+        templateRequests += 1
+        if let templateError { throw templateError }
+        return templates
+    }
+
+    func createProject(templateId: String, name: String?) async throws -> RemoteProject {
+        createRequests.append(RemoteProjectCreateParams(templateId: templateId, name: name))
+        if let createError { throw createError }
+        guard let template = templates.first(where: { $0.id == templateId }) else {
+            throw FakeSourceError.unknownTemplate
+        }
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let projectName: String
+        if trimmed.isEmpty {
+            var number = 1
+            while projects.contains(where: { $0.name == "Project\(number)" }) {
+                number += 1
+            }
+            projectName = "Project\(number)"
+        } else {
+            var candidate = trimmed
+            var suffix = 1
+            while projects.contains(where: { $0.name == candidate }) {
+                suffix += 1
+                candidate = "\(trimmed)\(suffix)"
+            }
+            projectName = candidate
+        }
+        createdProjects += 1
+        let id = "created-\(createdProjects)"
+        let project = RemoteProject(
+            id: id, name: projectName, path: "/Users/me/Beutl/\(projectName)/\(projectName).bep",
+            isMissing: false, threadCount: 0, unreadThreadCount: 0, agentState: .idle, isOpen: true,
+            lastEditedAt: Date.now.formatted(.iso8601),
+            scene: RemoteSceneSummary(
+                width: template.width, height: template.height, frameRate: "30/1", duration: 0),
+            thumbnailVersion: nil)
+        projects.insert(project, at: 0)
+        let change = RemoteProjectsChanged(changed: [project], removed: [], order: projects.map(\.id))
+        for continuation in continuations.values {
+            continuation.yield(change)
+        }
+        return project
+    }
+
     /// Changes the fake's projects and sends the change as `projects/changed` does.
     func send(changed: [RemoteProject] = [], removed: [String] = [], order: [String]? = nil) {
         for project in changed {
@@ -74,6 +134,14 @@ actor FakeProjectListSource: ProjectListSource {
 
     func setListError(_ error: (any Error)?) {
         listError = error
+    }
+
+    func setTemplateError(_ error: (any Error)?) {
+        templateError = error
+    }
+
+    func setCreateError(_ error: (any Error)?) {
+        createError = error
     }
 
     private func removeContinuation(_ key: UUID) {
@@ -107,9 +175,28 @@ actor FakeProjectListSource: ProjectListSource {
 enum FakeSourceError: Error {
     case unknownProject
     case noThumbnail
+    case unknownTemplate
 }
 
 extension FakeProjectListSource {
+    /// Templates like a desktop offers: built-in formats and a user template.
+    static let sampleTemplates: [RemoteProjectTemplate] = [
+        RemoteProjectTemplate(id: "builtin:landscape-hd", name: "Landscape HD", width: 1920, height: 1080,
+                              frameRate: "30", isUserTemplate: false, frameLabel: "16:9"),
+        RemoteProjectTemplate(id: "builtin:portrait-short", name: "Portrait Short", width: 1080, height: 1920,
+                              frameRate: "30", isUserTemplate: false, frameLabel: "9:16"),
+        RemoteProjectTemplate(id: "builtin:square", name: "Square", width: 1080, height: 1080,
+                              frameRate: "30", isUserTemplate: false, frameLabel: "1:1"),
+        RemoteProjectTemplate(id: "builtin:uhd-4k", name: "4K UHD", width: 3840, height: 2160,
+                              frameRate: "30", isUserTemplate: false, frameLabel: "16:9 · 4K"),
+        RemoteProjectTemplate(id: "builtin:gameplay-60", name: "Gameplay 60", width: 1920, height: 1080,
+                              frameRate: "60", isUserTemplate: false, frameLabel: "16:9 · 60p"),
+        RemoteProjectTemplate(id: "builtin:cinema", name: "Cinema", width: 2560, height: 1080,
+                              frameRate: "24", isUserTemplate: false, frameLabel: "21:9"),
+        RemoteProjectTemplate(id: "user:My Intro", name: "My Intro", width: 1920, height: 1080,
+                              frameRate: "29.97", isUserTemplate: true),
+    ]
+
     /// Projects like the ones a desktop lists, edited relative to `now`.
     static func sample(now: Date = .now) -> FakeProjectListSource {
         let hues: [String: Double] = [

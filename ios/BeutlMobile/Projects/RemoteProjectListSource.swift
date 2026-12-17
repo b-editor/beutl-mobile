@@ -8,6 +8,13 @@ enum RemoteProjectMethods {
     static let changed = "projects/changed"
 }
 
+/// The project creation methods (`projects.create`), which extend `projects`.
+enum RemoteProjectCreateMethods {
+    static let capability = "projects.create"
+    static let templates = "projects/templates"
+    static let create = "projects/create"
+}
+
 /// The desktop's Beutl does not list projects to phones; it is older than this app.
 struct RemoteProjectsUnsupportedError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
@@ -131,6 +138,22 @@ actor RemoteProjectListSource: ProjectListSource {
         return stream
     }
 
+    func templates() async throws -> [RemoteProjectTemplate] {
+        let result = try await call(
+            RemoteProjectCreateMethods.templates, params: nil, capability: RemoteProjectCreateMethods.capability)
+        return try decode(RemoteProjectTemplates.self, from: result, method: RemoteProjectCreateMethods.templates)
+            .templates
+    }
+
+    func createProject(templateId: String, name: String?) async throws -> RemoteProject {
+        let params = try JSONValue.encode(RemoteProjectCreateParams(templateId: templateId, name: name))
+        let result = try await call(
+            RemoteProjectCreateMethods.create, params: params, capability: RemoteProjectCreateMethods.capability)
+        let created = try decode(RemoteProjectCreated.self, from: result, method: RemoteProjectCreateMethods.create)
+        known.insert(created.project.id)
+        return created.project
+    }
+
     private enum Event: Sendable {
         case notification(RemoteNotification)
         case resync
@@ -151,11 +174,14 @@ actor RemoteProjectListSource: ProjectListSource {
 
     /// Sends a request once the connection is on a session. A session that ends before it answers is tried again on
     /// the next one.
-    private func call(_ method: String, params: JSONValue?) async throws -> JSONValue {
+    private func call(
+        _ method: String, params: JSONValue?,
+        capability: String = RemoteProjectMethods.capability
+    ) async throws -> JSONValue {
         while true {
             try await waitUntilConnected()
             if let session = await connection.session, await !session.isClosed {
-                guard await session.supports(RemoteProjectMethods.capability) else { throw RemoteProjectsUnsupportedError() }
+                guard await session.supports(capability) else { throw RemoteProjectsUnsupportedError() }
                 do {
                     return try await session.request(method, params: params)
                 } catch is RemoteSessionClosedError {}
