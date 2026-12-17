@@ -26,10 +26,13 @@ The iOS app comes first. Android follows after the iOS app's first version; see 
 | `android/` | Placeholder for the Android app |
 | `protocol/` | The protocol schema and the Beutl commit it was taken from |
 | `scripts/` | The protocol type generator and the remote control vector generator |
+| `docs/` | Design spec for the screens, shared frame transition and platform conventions |
 
 ## Building the iOS app
 
 Requirements: Xcode 27.2 or later, with an iOS 26 or later simulator runtime to run the app and tests.
+
+The screen designs and motion conventions are documented in [`docs/design-spec.md`](docs/design-spec.md).
 
 ```sh
 open ios/BeutlMobile.xcodeproj
