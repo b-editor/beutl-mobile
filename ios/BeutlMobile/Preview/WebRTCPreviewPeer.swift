@@ -34,7 +34,7 @@ final class WebRTCPreviewPeer: PreviewPeer {
     /// Kept so the negotiated channels stay open; the phone does not use them yet.
     private var channels: [RTCDataChannel] = []
 
-    init(iceServers: [RemoteIceServer]) {
+    init(iceServers: [RemoteIceServer], relayOnly: Bool = false) {
         let (events, continuation) = AsyncStream.makeStream(of: PreviewPeerEvent.self)
         self.events = events
         let observer = Observer(continuation: continuation)
@@ -48,6 +48,7 @@ final class WebRTCPreviewPeer: PreviewPeer {
         configuration.iceServers = iceServers.map {
             RTCIceServer(urlStrings: $0.urls, username: $0.username, credential: $0.credential)
         }
+        configuration.iceTransportPolicy = relayOnly ? .relay : .all
         configuration.sdpSemantics = .unifiedPlan
         configuration.bundlePolicy = .maxBundle
         configuration.rtcpMuxPolicy = .require

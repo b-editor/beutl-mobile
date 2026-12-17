@@ -31,6 +31,7 @@ struct BeutlServer: Sendable, Hashable {
     var resource: String { url("/api").absoluteString }
     var userEndpoint: URL { url("/api/v3/user") }
     var devicesEndpoint: URL { url("/api/v3/remote/devices") }
+    var remoteIceServersEndpoint: URL { url("/api/v3/remote/ice-servers") }
 
     private func url(_ path: String) -> URL {
         var text = origin.absoluteString

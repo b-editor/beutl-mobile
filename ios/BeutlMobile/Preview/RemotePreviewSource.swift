@@ -3,12 +3,19 @@ import Foundation
 /// A ``PreviewSource`` on one desktop's ``RemoteHostConnection``: the signaling travels on the phone's remote control
 /// session, and the stream itself on a ``WebRTCPreviewPeer``.
 actor RemotePreviewSource: PreviewSource {
+    typealias TurnIceServersProvider = @Sendable () async throws -> [RemoteIceServer]
+
     nonisolated let connection: RemoteHostConnection
     private let retryDelay: Duration
+    private let turnServersProvider: TurnIceServersProvider?
 
-    init(connection: RemoteHostConnection, retryDelay: Duration = .milliseconds(200)) {
+    init(
+        connection: RemoteHostConnection, retryDelay: Duration = .milliseconds(200),
+        turnServers: TurnIceServersProvider? = nil
+    ) {
         self.connection = connection
         self.retryDelay = retryDelay
+        self.turnServersProvider = turnServers
     }
 
     func state(projectId: String, scene: String?) async throws -> RemotePlaybackState {
@@ -116,8 +123,13 @@ actor RemotePreviewSource: PreviewSource {
         return stream
     }
 
-    @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer]) -> any PreviewPeer {
-        WebRTCPreviewPeer(iceServers: iceServers)
+    func turnIceServers() async throws -> [RemoteIceServer] {
+        guard let turnServersProvider else { return PreviewIceServers.standard }
+        return try await turnServersProvider()
+    }
+
+    @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer], relayOnly: Bool) -> any PreviewPeer {
+        WebRTCPreviewPeer(iceServers: iceServers, relayOnly: relayOnly)
     }
 
     private func playback(_ method: String, _ params: some Encodable & Sendable, retry: Bool = false) async throws

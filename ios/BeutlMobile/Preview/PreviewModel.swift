@@ -68,6 +68,8 @@ final class PreviewModel {
     /// The task that sends the seeks, one at a time.
     @ObservationIgnored private var seekTask: Task<Void, Never>?
     @ObservationIgnored private var failures = 0
+    /// The last attempt failed at the connection level, so the next offer tries TURN.
+    @ObservationIgnored private var turnNeeded = false
     /// The desktop has taken the current offer: candidates may follow it.
     @ObservationIgnored private var offerAccepted = false
     @ObservationIgnored private var localCandidates: [PreviewCandidate] = []
@@ -149,6 +151,7 @@ final class PreviewModel {
         guard !Task.isCancelled else { return }
         isRunning = true
         failures = 0
+        turnNeeded = false
         defer {
             isRunning = false
             let waiters = runWaiters
@@ -214,6 +217,7 @@ final class PreviewModel {
     /// Tries the stream again now, as the Retry button does.
     func retry() async {
         failures = 0
+        turnNeeded = false
         if playback == nil { await load() }
         // The preview may have closed while the state was on its way.
         guard isRunning, !Task.isCancelled else { return }
@@ -443,7 +447,10 @@ final class PreviewModel {
             }
         case .state:
             // The phone's own peer reports its state; the desktop's matters only when it gives up.
-            if signal.state == "failed" { fail(String(localized: "The stream from the desktop stopped.")) }
+            if signal.state == "failed" {
+                turnNeeded = true
+                fail(String(localized: "The stream from the desktop stopped."))
+            }
         case .error:
             fail(Self.streamError(signal.message))
         }
@@ -464,7 +471,23 @@ final class PreviewModel {
         localCandidates = []
         remoteCandidates = []
         stream = .connecting
-        let peer = source.makePeer(projectId: projectId, iceServers: iceServers)
+        var servers = iceServers
+        var relayOnly = false
+        if turnNeeded {
+            do {
+                let turn = try await source.turnIceServers()
+                if !turn.isEmpty {
+                    servers = turn
+                    relayOnly = true
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                // STUN can still connect on a direct path; the next connection failure asks again.
+            }
+            guard connectionId == id else { return }
+        }
+        let peer = source.makePeer(projectId: projectId, iceServers: servers, relayOnly: relayOnly)
         self.peer = peer
         picture = peer.picture
         let events = peer.events
@@ -485,7 +508,8 @@ final class PreviewModel {
             let sdp = try await peer.makeOffer()
             guard connectionId == id else { return }
             try await source.offer(RemotePreviewOfferParams(
-                projectId: projectId, connectionId: id, sdp: sdp, iceServers: iceServers))
+                projectId: projectId, connectionId: id, sdp: sdp, iceServers: servers,
+                relayOnly: relayOnly ? true : nil))
             guard connectionId == id else { return }
             offerAccepted = true
             let waiting = localCandidates
@@ -513,8 +537,10 @@ final class PreviewModel {
             switch state {
             case .connected:
                 failures = 0
+                turnNeeded = false
                 stream = .live
             case .failed:
+                turnNeeded = true
                 fail(String(localized: "Can’t reach the desktop’s picture."))
             case .new, .connecting, .disconnected, .closed:
                 break

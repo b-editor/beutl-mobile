@@ -52,6 +52,46 @@ struct AccountSessionTests {
         #expect(store.keys.isEmpty)
     }
 
+    @Test func fetchesPreviewIceServersWithAPostAndDecodesThem() async throws {
+        let transport = StubTransport { request in
+            if request.httpMethod == "POST", request.url?.path() == "/api/v3/remote/ice-servers" {
+                return (
+                    200,
+                    #"{"iceServers":[{"urls":["stun:stun.example:3478"]},{"urls":["turn:relay.example:3478"],"username":"temporary","credential":"secret"}]}"#
+                )
+            }
+            return (500, "")
+        }
+        let session = AccountSession(
+            server: server, transport: transport, store: try signedInStore(expiresAt: .distantFuture))
+
+        let servers = try await session.previewIceServers()
+
+        #expect(servers == [
+            RemoteIceServer(urls: ["stun:stun.example:3478"]),
+            RemoteIceServer(
+                urls: ["turn:relay.example:3478"], username: "temporary", credential: "secret"),
+        ])
+        #expect(transport.requests.map { $0.url?.path() } == ["/api/v3/remote/ice-servers"])
+        #expect(transport.requests[0].httpMethod == "POST")
+        #expect(transport.requests[0].value(forHTTPHeaderField: "Authorization") == "DPoP old")
+        #expect(transport.requests[0].value(forHTTPHeaderField: "DPoP") != nil)
+    }
+
+    @Test func reportsPreviewIceServerFailuresAndEmptyAnswers() async throws {
+        let store = try signedInStore(expiresAt: .distantFuture)
+        let unavailable = AccountSession(
+            server: server, transport: StubTransport { _ in (503, #"{"message":"unavailable"}"#) }, store: store)
+        await #expect(throws: NativeOAuthError.server(status: 503)) {
+            try await unavailable.previewIceServers()
+        }
+        let empty = AccountSession(
+            server: server, transport: StubTransport { _ in (200, #"{"iceServers":[]}"#) }, store: store)
+        await #expect(throws: PreviewIceServersError.empty) {
+            try await empty.previewIceServers()
+        }
+    }
+
     @Test func signOutRemovesTheTokensAndTheKey() throws {
         let store = try signedInStore(expiresAt: .distantFuture)
         let session = AccountSession(server: server, transport: StubTransport { _ in (500, "") }, store: store)

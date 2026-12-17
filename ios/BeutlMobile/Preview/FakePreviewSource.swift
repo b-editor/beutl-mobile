@@ -168,7 +168,7 @@ actor FakePreviewSource: PreviewSource {
         return stream
     }
 
-    @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer]) -> any PreviewPeer {
+    @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer], relayOnly: Bool) -> any PreviewPeer {
         FakePreviewPeer(picture: picture(for: projectId))
     }
 
