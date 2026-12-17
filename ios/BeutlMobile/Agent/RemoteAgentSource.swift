@@ -47,50 +47,97 @@ struct RemoteThreadActionsUnsupportedError: LocalizedError, Equatable, Sendable 
 actor RemoteAgentSource: AgentSource {
     nonisolated let connection: RemoteHostConnection
     private let retryDelay: Duration
+    private let cache: RemoteCacheStore?
     /// Subscriptions open per thread. The desktop holds one per thread and session, so only the last one to end
     /// unsubscribes: a thread screen that goes away must not end the one that replaced it.
     private var subscriberCounts: [String: Int] = [:]
 
-    init(connection: RemoteHostConnection, retryDelay: Duration = .milliseconds(200)) {
+    init(
+        connection: RemoteHostConnection, retryDelay: Duration = .milliseconds(200),
+        cache: RemoteCacheStore? = nil
+    ) {
         self.connection = connection
         self.retryDelay = retryDelay
+        self.cache = cache
     }
 
     func openProject(id: String) async throws -> RemoteProjectOpened {
-        let params = try JSONValue.encode(RemoteProjectOpenParams(id: id))
-        let result = try await call(RemoteThreadMethods.openProject, params: params, capability: RemoteProjectMethods.capability)
-        return try decode(RemoteProjectOpened.self, from: result, method: RemoteThreadMethods.openProject)
+        do {
+            let params = try JSONValue.encode(RemoteProjectOpenParams(id: id))
+            let result = try await read(
+                RemoteThreadMethods.openProject, params: params, capability: RemoteProjectMethods.capability)
+            let opened = try decode(RemoteProjectOpened.self, from: result, method: RemoteThreadMethods.openProject)
+            await cache?.saveOpened(opened, host: connection.hostFingerprint, projectId: id)
+            return opened
+        } catch is RemoteHostOfflineError {
+            guard let cached = await cache?.loadOpened(host: connection.hostFingerprint, projectId: id) else {
+                throw RemoteHostOfflineError()
+            }
+            return cached
+        }
     }
 
     func closeProject(id: String) async {
-        guard let params = try? JSONValue.encode(RemoteProjectCloseParams(id: id)),
-              let session = await connection.session, await !session.isClosed else { return }
-        _ = try? await session.request(RemoteThreadMethods.closeProject, params: params)
+        if let params = try? JSONValue.encode(RemoteProjectCloseParams(id: id)),
+           let session = await connection.session, await !session.isClosed {
+            _ = try? await session.request(RemoteThreadMethods.closeProject, params: params)
+        }
+        await cache?.flush()
     }
 
     func listThreads(projectId: String) async throws -> [RemoteThreadSummary] {
-        let params = try JSONValue.encode(RemoteThreadListParams(projectId: projectId))
-        let result = try await call(RemoteThreadMethods.list, params: params)
-        return try decode(RemoteThreadList.self, from: result, method: RemoteThreadMethods.list).threads
+        do {
+            let params = try JSONValue.encode(RemoteThreadListParams(projectId: projectId))
+            let result = try await read(RemoteThreadMethods.list, params: params)
+            let threads = try decode(RemoteThreadList.self, from: result, method: RemoteThreadMethods.list).threads
+            await cache?.updateThreads(threads, host: connection.hostFingerprint, projectId: projectId)
+            return threads
+        } catch is RemoteHostOfflineError {
+            if let cached = await cache?.loadOpened(host: connection.hostFingerprint, projectId: projectId) {
+                return cached.threads
+            }
+            throw RemoteHostOfflineError()
+        }
     }
 
     func history(projectId: String, threadId: String, before: Int?, maxTurns: Int?) async throws
         -> RemoteThreadHistory
     {
-        let params = try JSONValue.encode(
-            RemoteThreadHistoryParams(projectId: projectId, threadId: threadId, before: before, maxTurns: maxTurns))
-        let result = try await call(RemoteThreadMethods.history, params: params)
-        guard let page = try? JSONValue.decode(LenientHistory.self, from: result) else {
-            throw RemoteRPCError(code: RemoteErrorCodes.internalError, message: "threads/history returned an unexpected result.")
+        do {
+            let params = try JSONValue.encode(
+                RemoteThreadHistoryParams(projectId: projectId, threadId: threadId, before: before, maxTurns: maxTurns))
+            let result = try await read(RemoteThreadMethods.history, params: params)
+            guard let page = try? JSONValue.decode(LenientHistory.self, from: result) else {
+                throw RemoteRPCError(
+                    code: RemoteErrorCodes.internalError, message: "threads/history returned an unexpected result.")
+            }
+            let history = RemoteThreadHistory(events: page.events.entries, start: page.start, hasMore: page.hasMore)
+            await cache?.saveHistory(
+                history, before: before, host: connection.hostFingerprint, projectId: projectId, threadId: threadId)
+            return history
+        } catch is RemoteHostOfflineError {
+            guard let cached = await cache?.loadHistory(
+                before: before, host: connection.hostFingerprint, projectId: projectId, threadId: threadId)
+            else { throw RemoteHostOfflineError() }
+            return cached
         }
-        return RemoteThreadHistory(events: page.events.entries, start: page.start, hasMore: page.hasMore)
     }
 
     func toolOutput(projectId: String, threadId: String, toolCallId: String) async throws -> RemoteToolOutput {
-        let params = try JSONValue.encode(
-            RemoteToolOutputParams(projectId: projectId, threadId: threadId, toolCallId: toolCallId))
-        let result = try await call(RemoteThreadMethods.toolOutput, params: params)
-        return try decode(RemoteToolOutput.self, from: result, method: RemoteThreadMethods.toolOutput)
+        do {
+            let params = try JSONValue.encode(
+                RemoteToolOutputParams(projectId: projectId, threadId: threadId, toolCallId: toolCallId))
+            let result = try await read(RemoteThreadMethods.toolOutput, params: params)
+            let output = try decode(RemoteToolOutput.self, from: result, method: RemoteThreadMethods.toolOutput)
+            await cache?.saveToolOutput(
+                output, host: connection.hostFingerprint, projectId: projectId, threadId: threadId, toolCallId: toolCallId)
+            return output
+        } catch is RemoteHostOfflineError {
+            guard let cached = await cache?.loadToolOutput(
+                host: connection.hostFingerprint, projectId: projectId, threadId: threadId, toolCallId: toolCallId)
+            else { throw RemoteHostOfflineError() }
+            return cached
+        }
     }
 
     func subscribe(projectId: String, threadId: String) async -> AsyncStream<AgentThreadUpdate> {
@@ -103,17 +150,29 @@ actor RemoteAgentSource: AgentSource {
                 for await notification in notifications where notification.method == RemoteThreadMethods.event {
                     guard let batch = try? JSONValue.decode(LenientEvents.self, from: notification.params ?? .null),
                           batch.threadId == threadId else { continue }
-                    events.push(.events(RemoteThreadEvents(
+                    let update = RemoteThreadEvents(
                         threadId: batch.threadId, events: batch.events.entries, replace: batch.replace,
-                        turnId: batch.turnId)))
+                        turnId: batch.turnId)
+                    await cache?.recordLive(
+                        update, host: connection.hostFingerprint, projectId: projectId, threadId: threadId)
+                    events.push(.events(update))
                 }
             },
             Task {
                 // The first state is the one the connection is in now, not a change.
                 var first = true
+                var wasOffline = false
                 for await state in states {
                     defer { first = false }
-                    if !first, case .connected(let info) = state, info.needsResync { events.push(.resync) }
+                    switch state {
+                    case .hostOffline, .waitingForRelay:
+                        wasOffline = true
+                    case .connected(let info):
+                        if !first, info.needsResync || wasOffline { events.push(.resync) }
+                        wasOffline = false
+                    default:
+                        break
+                    }
                 }
             },
         ]
@@ -157,9 +216,18 @@ actor RemoteAgentSource: AgentSource {
             },
             Task {
                 var first = true
+                var wasOffline = false
                 for await state in states {
                     defer { first = false }
-                    if !first, case .connected(let info) = state, info.needsResync { continuation.yield() }
+                    switch state {
+                    case .hostOffline, .waitingForRelay:
+                        wasOffline = true
+                    case .connected(let info):
+                        if !first, info.needsResync || wasOffline { continuation.yield() }
+                        wasOffline = false
+                    default:
+                        break
+                    }
                 }
             },
         ]
@@ -228,7 +296,7 @@ actor RemoteAgentSource: AgentSource {
     private func act(_ method: String, params: JSONValue?,
                      capability: String = RemoteThreadMethods.writeCapability) async throws -> JSONValue {
         while true {
-            try await waitUntilConnected()
+            try await waitUntilConnectedOrOffline()
             if let session = await connection.session, await !session.isClosed {
                 guard await session.supports(capability) else {
                     throw RemoteThreadActionsUnsupportedError()
@@ -291,11 +359,46 @@ actor RemoteAgentSource: AgentSource {
         }
     }
 
+    /// Reads wait only for an online session; when the desktop is offline they fail so the cache can answer.
+    private func read(_ method: String, params: JSONValue?, capability: String = RemoteThreadMethods.capability)
+        async throws -> JSONValue
+    {
+        while true {
+            try await waitUntilConnectedOrOffline()
+            if let session = await connection.session, await !session.isClosed {
+                guard await session.supports(capability) else {
+                    throw capability == RemoteProjectMethods.capability
+                        ? RemoteProjectsUnsupportedError() as any Error : RemoteThreadsUnsupportedError()
+                }
+                do {
+                    return try await session.request(method, params: params)
+                } catch is RemoteSessionClosedError {}
+            }
+            try await Task.sleep(for: retryDelay)
+        }
+    }
+
     private func waitUntilConnected() async throws {
         for await state in connection.states() {
             if case .connected = state { return }
             // A refused phone stays refused until the connection starts again, so the screen shows it.
             if case .rejected(let reason) = state { throw RemoteRejectedError(reason: reason) }
+        }
+        try Task.checkCancellation()
+        throw RemoteNotConnectedError()
+    }
+
+    private func waitUntilConnectedOrOffline() async throws {
+        for await state in connection.states() {
+            if case .connected = state { return }
+            // A refused phone stays refused until the connection starts again, so the screen shows it.
+            if case .rejected(let reason) = state { throw RemoteRejectedError(reason: reason) }
+            switch state {
+            case .hostOffline, .waitingForRelay, .stopped:
+                throw RemoteHostOfflineError()
+            default:
+                break
+            }
         }
         try Task.checkCancellation()
         throw RemoteNotConnectedError()

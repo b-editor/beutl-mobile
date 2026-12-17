@@ -26,23 +26,46 @@ actor RemoteProjectListSource: ProjectListSource {
     /// The IDs the screen holds: from the last list and the changes after it.
     private var known: Set<String> = []
     private let retryDelay: Duration
+    private let cache: RemoteCacheStore?
 
-    init(connection: RemoteHostConnection, retryDelay: Duration = .milliseconds(200)) {
+    init(
+        connection: RemoteHostConnection, retryDelay: Duration = .milliseconds(200),
+        cache: RemoteCacheStore? = nil
+    ) {
         self.connection = connection
         self.retryDelay = retryDelay
+        self.cache = cache
     }
 
     func listProjects() async throws -> [RemoteProject] {
-        let result = try await call(RemoteProjectMethods.list, params: nil)
-        let list = try decode(RemoteProjectList.self, from: result, method: RemoteProjectMethods.list)
-        known = Set(list.projects.map(\.id))
-        return list.projects
+        do {
+            let result = try await call(RemoteProjectMethods.list, params: nil)
+            let list = try decode(RemoteProjectList.self, from: result, method: RemoteProjectMethods.list)
+            known = Set(list.projects.map(\.id))
+            await cache?.saveProjects(list.projects, host: connection.hostFingerprint)
+            return list.projects
+        } catch is RemoteHostOfflineError {
+            guard let cached = await cache?.loadProjects(host: connection.hostFingerprint) else {
+                throw RemoteHostOfflineError()
+            }
+            known = Set(cached.map(\.id))
+            return cached
+        }
     }
 
     func thumbnail(id: String, maxSize: Int, version: String?) async throws -> RemoteThumbnail {
-        let params = try JSONValue.encode(RemoteThumbnailParams(id: id, maxSize: maxSize, version: version))
-        let result = try await call(RemoteProjectMethods.thumbnail, params: params)
-        return try decode(RemoteThumbnail.self, from: result, method: RemoteProjectMethods.thumbnail)
+        do {
+            let params = try JSONValue.encode(RemoteThumbnailParams(id: id, maxSize: maxSize, version: version))
+            let result = try await call(RemoteProjectMethods.thumbnail, params: params)
+            let thumbnail = try decode(RemoteThumbnail.self, from: result, method: RemoteProjectMethods.thumbnail)
+            await cache?.saveThumbnail(thumbnail, host: connection.hostFingerprint, projectId: id)
+            return thumbnail
+        } catch is RemoteHostOfflineError {
+            guard let cached = await cache?.loadThumbnail(
+                version: version, host: connection.hostFingerprint, projectId: id)
+            else { throw RemoteHostOfflineError() }
+            return cached
+        }
     }
 
     func changes() async -> AsyncStream<RemoteProjectsChanged> {
@@ -57,8 +80,19 @@ actor RemoteProjectListSource: ProjectListSource {
                 }
             },
             Task {
+                var first = true
+                var wasOffline = false
                 for await state in states {
-                    if case .connected(let info) = state, info.needsResync { events.push(.resync) }
+                    defer { first = false }
+                    switch state {
+                    case .hostOffline, .waitingForRelay:
+                        wasOffline = true
+                    case .connected(let info):
+                        if !first, info.needsResync || wasOffline { events.push(.resync) }
+                        wasOffline = false
+                    default:
+                        break
+                    }
                 }
             },
         ]
@@ -70,6 +104,7 @@ actor RemoteProjectListSource: ProjectListSource {
                 case .notification(let notification):
                     guard let change = try? notification.decodeParams(as: RemoteProjectsChanged.self) else { continue }
                     track(change)
+                    await cache?.apply(change, host: connection.hostFingerprint)
                     continuation.yield(change)
                 case .resync:
                     // A timeout on the new session's list leaves the old list on screen; try again until the
@@ -133,6 +168,13 @@ actor RemoteProjectListSource: ProjectListSource {
     private func waitUntilConnected() async throws {
         for await state in connection.states() {
             if case .connected = state { return }
+            if case .rejected(let reason) = state { throw RemoteRejectedError(reason: reason) }
+            switch state {
+            case .hostOffline, .waitingForRelay, .stopped:
+                throw RemoteHostOfflineError()
+            default:
+                break
+            }
         }
         try Task.checkCancellation()
         throw RemoteNotConnectedError()
