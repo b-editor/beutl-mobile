@@ -99,7 +99,7 @@ Scrim over the shared picture on the agent screen:
 
 Spacing and widths:
 
-- Screen horizontal padding: 16 pt on phone, 20 pt on iPad for preview and transcript content.
+- Screen horizontal padding: 16 pt on phone, 20 pt on iPad for transcript content.
 - Preview content: 12 pt horizontal phone / 20 pt iPad, top 6 pt, content max width 1000 pt.
 - Transcript content: max width 960 pt on iPad, otherwise full width; top/bottom padding 12 pt.
 - Project grid: horizontal padding 16 pt, bottom 24 pt, column gap and row spacing 12–14 pt; phone columns are
@@ -194,11 +194,13 @@ Reference numbers: blur `9 pt → 0`; saturation `1.25 → 1`; scrim `1 → 0`; 
   whose content is wider than the viewport (timeline overview, code blocks, tables) and two-finger pinch.
 - On release, horizontal velocity faster than 400 pt/s (0.4 pt/ms) commits in that direction; otherwise it settles
   on the nearer end. The settle is `0.42 s` on `cubic-bezier(0.2, 0.8, 0.2, 1)`.
-- The Agent / Preview segmented control plays the same settle. Choosing Preview starts the stream when the choice
-  commits; choosing Agent commits when the settle finishes, so a swipe dragged back does not stop a stream.
-- On iPhone the preview view stays laid out beside the agent with an idle model, so the player's frame and playback
-  metadata are ready before the transition. The stream starts when the preview is committed and closes when the
-  project or app leaves the foreground.
+- The Agent / Preview segmented control plays the same settle. Choosing Agent commits when the settle finishes, so a
+  swipe dragged back does not change the shown screen. The stream does not wait for the choice: `PreviewModel.run()`
+  starts for a connected foreground project as soon as the project is loaded, and selecting Preview raises the stream
+  to full quality.
+- On iPhone the preview view stays laid out beside the agent, so the player's frame and playback metadata are ready
+  before the transition. The stream runs while the project is open and the app is in the foreground, including on the
+  agent screen, and closes when the project closes or the app leaves the foreground.
 - While on the agent, the stream runs at desktop `background` quality and feeds the blurred backdrop; on the preview
   (and always on iPad) it runs at `full` quality.
 - **Reduce Motion:** nothing slides. The two end states cross-fade: the picture at `p=0` fades out while the picture
@@ -313,8 +315,10 @@ States:
 - Loading: centered progress spinner (first load).
 - Failed and empty: `ContentUnavailableView` with “Try Again” in glass-prominent style.
 - Empty: “No Projects” with explanation that projects opened in Beutl appear here.
-- Offline: cached project list and thumbnails remain visible with the offline banner; opening projects is allowed
-  read-only, and interactive actions wait for the desktop to return. Refresh shows the cached copy until reconnect.
+- Offline: cached project list, thumbnails and the offline banner remain visible. A project that was opened online
+  before has a cached opened-project record and can be opened read-only; a project shown only in the cached list and
+  never opened online may still fail to open offline. Interactive actions wait for the desktop to return, and Refresh
+  shows the cached copy until reconnect.
 - iPad sidebar uses one column and a selected-card accent stroke (2 pt).
 
 ### 5.3 Agent screen
@@ -519,12 +523,14 @@ A message sent from this mode carries:
 1. the instruction text,
 2. the frame's scene time,
 3. the frame image (the shown frame),
-4. the marked rectangle in scene coordinates.
+4. the marked rectangle in scene coordinates, optional when the frame is attached without a rectangle (the plain-frame
+   flow above).
 
 The agent thread shows it as the user's bubble with an attachment preview above the text: the frame image with the
-accent rectangle outline, a timecode badge and a small “Frame” icon. The desktop receives the same four fields so
-the agent can reason about the selected region (requires the protocol and desktop change tracked in #43; the spec
-defines the phone side and payload shape while the wire fields are pinned when that lands). In the thread, tapping
+accent rectangle outline when one is marked, a timecode badge and a small “Frame” icon. The desktop receives the same
+fields, with the rectangle optional, so the agent can reason about the selected region (requires the protocol and
+desktop change tracked in #43; the spec defines the phone side and payload shape while the wire fields are pinned
+when that lands). In the thread, tapping
 the attachment opens a viewer with the full frame and rectangle; attachments are visible in cached offline
 threads, but sending and annotation are disabled offline.
 
