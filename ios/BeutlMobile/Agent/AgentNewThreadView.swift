@@ -24,6 +24,10 @@ struct AgentNewThreadView: View {
                             text: String(localized: "\(provider.name) isn’t set up on the desktop."),
                             symbol: "exclamationmark.triangle", tint: BeutlTheme.attention)
                     }
+                    if let frame = model.frame {
+                        FrameAttachmentChip(frame: frame) { model.frame = nil }
+                            .padding(.horizontal, 12)
+                    }
                     AgentComposer(
                         text: $model.draft, placeholder: String(localized: "Ask anything"),
                         isSending: model.isStarting, canSend: model.provider?.isAvailable == true,

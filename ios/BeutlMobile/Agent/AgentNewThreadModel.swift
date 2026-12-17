@@ -24,6 +24,8 @@ final class AgentNewThreadModel {
     /// The reasoning effort; nil for the model's default.
     var effort: String?
     var draft = ""
+    /// A preview frame attached to the thread's first message.
+    var frame: RemoteFrameAttachment?
     private(set) var isStarting = false
     /// Why the thread could not be started, until dismissed.
     var actionError: String?
@@ -100,8 +102,11 @@ final class AgentNewThreadModel {
         }
         actionError = nil
         draft = ""
+        let frame = frame
+        self.frame = nil
         let thread = project.threadModel(for: threadId)
         thread.draft = text
+        thread.frame = frame
         await thread.send()
         return threadId
     }

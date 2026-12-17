@@ -253,8 +253,11 @@ actor RemoteAgentSource: AgentSource {
         return try decode(RemoteThreadCreated.self, from: result, method: RemoteThreadMethods.create).threadId
     }
 
-    func send(projectId: String, threadId: String, text: String) async throws -> RemoteThreadSent {
-        let params = try JSONValue.encode(RemoteThreadSendParams(projectId: projectId, threadId: threadId, text: text))
+    func send(projectId: String, threadId: String, text: String, frame: RemoteFrameAttachment?) async throws
+        -> RemoteThreadSent
+    {
+        let params = try JSONValue.encode(RemoteThreadSendParams(
+            projectId: projectId, threadId: threadId, text: text, frame: frame))
         let result = try await act(RemoteThreadMethods.send, params: params)
         return try decode(RemoteThreadSent.self, from: result, method: RemoteThreadMethods.send)
     }

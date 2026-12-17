@@ -410,7 +410,7 @@ struct RemoteControlClientTests {
         #expect(try await source.providers().defaultProviderId == "claude")
         #expect(try await source.createThread(
             projectId: "p", providerId: "codex", model: "gpt-6.2", reasoningEffort: nil) == "th2")
-        #expect(try await source.send(projectId: "p", threadId: "th2", text: "Hi").isQueued == true)
+        #expect(try await source.send(projectId: "p", threadId: "th2", text: "Hi", frame: nil).isQueued == true)
         try await source.respondPermission(projectId: "p", threadId: "th2", requestId: "r1", decision: .rejectAlways)
         try await source.answerQuestion(projectId: "p", threadId: "th2", requestId: "r2", answers: ["q1": ["A", "B"]])
         try await source.cancelTurn(projectId: "p", threadId: "th2")
@@ -445,7 +445,7 @@ struct RemoteControlClientTests {
         let source = client.agentSource(forHost: fingerprint)
         client.connect(toHost: fingerprint)
         await #expect(throws: RemoteThreadActionsUnsupportedError.self) {
-            _ = try await source.send(projectId: "p", threadId: "th", text: "Hi")
+            _ = try await source.send(projectId: "p", threadId: "th", text: "Hi", frame: nil)
         }
         await stop(client)
     }

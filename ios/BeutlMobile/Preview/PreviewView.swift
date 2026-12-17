@@ -16,6 +16,10 @@ struct PreviewView<Composer: View>: View {
     var isActive = true
     /// The desktop is offline: this shows a cached project, so the stream cannot run.
     var isOffline = false
+    /// The preview frame annotation state, when the project screen offers it.
+    var annotation: PreviewFrameAnnotation?
+    var onAnnotate: (() -> Void)?
+    var onAnnotationDone: ((RemoteFrameAttachment?) -> Void)?
     /// How much of the live video shows over the shared picture.
     var liveOpacity = 1.0
     /// Whether the bottom composer is shown; false beside the agent on iPad, which has its own composer.
@@ -32,6 +36,8 @@ struct PreviewView<Composer: View>: View {
     init(
         model: PreviewModel, isActive: Bool = true, liveOpacity: Double = 1, startsFullScreen: Bool = false,
         showsComposer: Bool = true, onPlayerFrame: ((CGRect) -> Void)? = nil, isOffline: Bool = false,
+        annotation: PreviewFrameAnnotation? = nil, onAnnotate: (() -> Void)? = nil,
+        onAnnotationDone: ((RemoteFrameAttachment?) -> Void)? = nil,
         @ViewBuilder composer: () -> Composer
     ) {
         self.model = model
@@ -39,6 +45,9 @@ struct PreviewView<Composer: View>: View {
         self.onPlayerFrame = onPlayerFrame
         self.isActive = isActive
         self.isOffline = isOffline
+        self.annotation = annotation
+        self.onAnnotate = onAnnotate
+        self.onAnnotationDone = onAnnotationDone
         self.liveOpacity = liveOpacity
         self.showsComposer = showsComposer
         _isFullScreen = State(initialValue: startsFullScreen)
@@ -46,32 +55,41 @@ struct PreviewView<Composer: View>: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            PreviewStage(
-                model: model, pictureOpacity: liveOpacity, showsStatus: isActive, isOffline: isOffline)
-                .clipShape(
-                    RoundedRectangle(cornerRadius: ProjectSwitchTransition.playerCornerRadius, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: ProjectSwitchTransition.playerCornerRadius, style: .continuous)
-                        .strokeBorder(BeutlTheme.border)
-                        .opacity(liveOpacity)
+            if let annotation, annotation.isEditing, !isOffline {
+                PreviewFrameAnnotationEditor(annotation: annotation) { attachment in
+                    onAnnotationDone?(attachment)
+                    if attachment != nil { annotation.isEditing = false }
                 }
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onPlayerFrame?($0) }
-                .layoutPriority(1)
-            PreviewScrubber(model: model)
-            PreviewTransport(model: model, compact: contentWidth > 0 && contentWidth < 360) { isFullScreen = true }
-            PreviewActionError(model: model)
-            // Room that can shrink to nothing, so the keyboard takes it from the timeline and not from the player. The
-            // timeline fills it, and leaves it while it is too short for one row.
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { timelineRoom = $0 }
-                .overlay(alignment: .top) {
-                    if timelineRoom >= PreviewTimelineOverview.minimumHeight {
-                        PreviewTimelineOverview(model: model)
-                            .frame(maxHeight: .infinity, alignment: .top)
+            } else {
+                PreviewStage(
+                    model: model, pictureOpacity: liveOpacity, showsStatus: isActive, isOffline: isOffline)
+                    .clipShape(
+                        RoundedRectangle(cornerRadius: ProjectSwitchTransition.playerCornerRadius, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: ProjectSwitchTransition.playerCornerRadius, style: .continuous)
+                            .strokeBorder(BeutlTheme.border)
+                            .opacity(liveOpacity)
                     }
-                }
-                .padding(.top, 4)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onPlayerFrame?($0) }
+                    .layoutPriority(1)
+                PreviewScrubber(model: model)
+                PreviewTransport(
+                    model: model, compact: contentWidth > 0 && contentWidth < 360,
+                    onFullScreen: { isFullScreen = true }, showsResolution: true, onAnnotate: onAnnotate)
+                PreviewActionError(model: model)
+                // Room that can shrink to nothing, so the keyboard takes it from the timeline and not from the player. The
+                // timeline fills it, and leaves it while it is too short for one row.
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { timelineRoom = $0 }
+                    .overlay(alignment: .top) {
+                        if timelineRoom >= PreviewTimelineOverview.minimumHeight {
+                            PreviewTimelineOverview(model: model)
+                                .frame(maxHeight: .infinity, alignment: .top)
+                        }
+                    }
+                    .padding(.top, 4)
+            }
         }
         .animation(.easeOut(duration: 0.22), value: model.actionError)
         .animation(.easeOut(duration: 0.22), value: model.timeline?.scene)
@@ -254,6 +272,8 @@ struct PreviewTransport: View {
     /// Nil hides the full screen button, as in full screen.
     var onFullScreen: (() -> Void)?
     var showsResolution = true
+    /// Offers the frame-annotation flow from the preview.
+    var onAnnotate: (() -> Void)?
 
     var body: some View {
         Group {
@@ -262,7 +282,10 @@ struct PreviewTransport: View {
                     HStack(spacing: 8) {
                         if showsResolution { PreviewResolutionMenu(model: model) }
                         Spacer(minLength: 0)
-                        fullScreenButton
+                        HStack(spacing: 8) {
+                            annotateButton
+                            fullScreenButton
+                        }
                     }
                     playbackButtons
                         .frame(maxWidth: .infinity)
@@ -271,7 +294,10 @@ struct PreviewTransport: View {
                 HStack(spacing: 8) {
                     if showsResolution { PreviewResolutionMenu(model: model) }
                     Spacer(minLength: 0)
-                    fullScreenButton
+                    HStack(spacing: 8) {
+                        annotateButton
+                        fullScreenButton
+                    }
                 }
                 // The row's height is the play button's, also when nothing sits at its ends, as in full screen.
                 .frame(minHeight: 52)
@@ -292,6 +318,19 @@ struct PreviewTransport: View {
                 .buttonBorderShape(.circle)
                 .controlSize(.large)
                 .accessibilityLabel("Full Screen")
+        }
+    }
+
+    @ViewBuilder
+    private var annotateButton: some View {
+        if let onAnnotate {
+            Button("Mark Frame", systemImage: "rectangle.dashed", action: onAnnotate)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+                .disabled(model.stream != .live || model.liveFrame == nil)
+                .accessibilityLabel("Mark Frame")
         }
     }
 

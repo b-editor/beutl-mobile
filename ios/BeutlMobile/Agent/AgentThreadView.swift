@@ -155,6 +155,10 @@ struct AgentThreadView: View {
                             : String(localized: "\(model.queuedMessages) messages queued. They start when this turn ends."),
                         symbol: "text.line.last.and.arrowtriangle.forward")
                 }
+                if let frame = model.frame {
+                    FrameAttachmentChip(frame: frame) { model.frame = nil }
+                        .padding(.horizontal, 12)
+                }
                 AgentComposer(
                     text: $model.draft,
                     placeholder: permissions.isEmpty

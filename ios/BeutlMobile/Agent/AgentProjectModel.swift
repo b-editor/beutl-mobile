@@ -157,6 +157,27 @@ final class AgentProjectModel {
         }
     }
 
+    /// The frame attached to what the preview composer sends, kept with the target like its draft.
+    var composerFrame: RemoteFrameAttachment? {
+        get {
+            switch composerTarget {
+            case .thread(let id): threadModel(for: id).frame
+            case .newThread: newThread?.frame
+            case .noThread: nil
+            }
+        }
+        set {
+            switch composerTarget {
+            case .thread(let id): threadModel(for: id).frame = newValue
+            case .newThread: newThread?.frame = newValue
+            case .noThread:
+                guard newValue != nil else { return }
+                beginNewThread()
+                newThread?.frame = newValue
+            }
+        }
+    }
+
     /// Sends the preview composer's text to what the agent screen shows, as its own composer would: to the thread
     /// shown, or by starting the new thread's draft. Returns the screen to show next: the agent once the message is
     /// sent, so its reply can be watched; the preview when the desktop refused it, with the text kept and the reason

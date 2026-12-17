@@ -101,6 +101,30 @@ struct PreviewComposerTests {
         #expect(await source.actions.isEmpty)
     }
 
+    @Test func attachesTheMarkedFrameToTheMessageAndClearsItAfterSending() async {
+        let source = source()
+        let model = await opened(source)
+        let rectangle = RemoteFrameRectangle(x: 120, y: 80, width: 640, height: 360)
+        let frame = RemoteFrameAttachment(time: 12.5, jpeg: "anBn", rectangle: rectangle)
+        model.composerFrame = frame
+        model.composerDraft = "Tighten this area"
+
+        #expect(model.composerFrame == frame)
+        #expect(await model.sendFromComposer() == .agent)
+        #expect(await source.sentFrames == [frame])
+        #expect(model.composerFrame == nil)
+        #expect(model.composerDraft.isEmpty)
+
+        model.beginNewThread()
+        await model.newThread?.load()
+        model.newThread?.choose(providerId: "codex", modelId: "gpt-6.2")
+        model.composerFrame = frame
+        model.composerDraft = "Start with this frame"
+        #expect(await model.sendFromComposer() == .agent)
+        #expect(await source.sentFrames == [frame, frame])
+        #expect(model.composerFrame == nil)
+    }
+
     @Test func staysOnThePreviewWhenTheDesktopRefuses() async {
         let source = source()
         let model = await opened(source)
