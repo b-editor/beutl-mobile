@@ -77,6 +77,8 @@ actor StubPreviewSource: PreviewSource {
     var state: RemotePlaybackState
     /// Thrown by the next `playback/state` calls, in order.
     var stateErrors: [any Error] = []
+    /// Thrown by the next `playback/pause` calls, in order.
+    var pauseErrors: [any Error] = []
     /// Thrown by the next `timeline/subscribe` calls, in order.
     var timelineErrors: [any Error] = []
     /// The TURN configuration for the next relayed attempts; standard STUN when nil.
@@ -113,6 +115,8 @@ actor StubPreviewSource: PreviewSource {
     }
 
     func setStateErrors(_ errors: [any Error]) { stateErrors = errors }
+
+    func setPauseErrors(_ errors: [any Error]) { pauseErrors = errors }
 
     func setTimelineErrors(_ errors: [any Error]) { timelineErrors = errors }
 
@@ -167,6 +171,7 @@ actor StubPreviewSource: PreviewSource {
 
     func pause(projectId: String) async throws -> RemotePlaybackState {
         await record(.pause, method: RemotePlaybackMethods.pause)
+        if !pauseErrors.isEmpty { throw pauseErrors.removeFirst() }
         state.isPlaying = false
         return state
     }
@@ -705,6 +710,30 @@ struct PreviewModelTests {
             }
         }
         #expect(actions == [.play, .pause, .step(1), .step(-1), .setResolution(.half)])
+    }
+
+    @Test func annotationCaptureStopsWhenPauseFails() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+        let peer = try #require(source.peers.last)
+        let frame = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { context in
+            UIColor.systemBlue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        }
+        peer.emit(.state(.connected))
+        peer.emit(frame: frame)
+        try await waitUntil("live frame") { model.stream == .live && model.liveFrame != nil }
+        await source.send(.changed(StubPreviewSource.sample(isPlaying: true, position: 2)))
+        try await waitUntil("playing") { model.isPlaying }
+        await source.setPauseErrors([RemoteRPCError(code: RemoteErrorCodes.internalError, message: "Pause failed.")])
+
+        let captured = await model.captureFrameForAnnotation()
+
+        #expect(captured == nil)
+        #expect(model.isPlaying)
+        #expect(model.actionError != nil)
+        #expect(model.liveFrame != nil)
     }
 
     @Test func scrubbingSendsOneSeekAtATimeAndKeepsOnlyTheLatest() async throws {

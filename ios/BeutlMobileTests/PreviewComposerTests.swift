@@ -125,6 +125,31 @@ struct PreviewComposerTests {
         #expect(model.composerFrame == nil)
     }
 
+    @Test func startsANewThreadWithTheFrameSubmittedBeforeALaterEdit() async {
+        let source = source()
+        let model = await opened(source)
+        model.beginNewThread()
+        let draft = try! #require(model.newThread)
+        await draft.load()
+        draft.choose(providerId: "codex", modelId: "gpt-6.2")
+        let submitted = RemoteFrameAttachment(time: 1, jpeg: "anBn")
+        let later = RemoteFrameAttachment(time: 2, jpeg: "YmNk")
+        draft.draft = "Start with this frame"
+        draft.frame = submitted
+        await source.holdActions()
+        let sending = Task { await model.sendFromComposer() }
+        while !(await source.hasHeldActions) {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        draft.frame = later
+        await source.releaseActions()
+
+        #expect(await sending.value == .agent)
+        #expect(await source.sentFrames == [submitted])
+        #expect(model.selection == .thread("new-thread-1"))
+        #expect(model.composerFrame == later)
+    }
+
     @Test func staysOnThePreviewWhenTheDesktopRefuses() async {
         let source = source()
         let model = await opened(source)

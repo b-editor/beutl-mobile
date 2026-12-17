@@ -269,11 +269,11 @@ final class PreviewModel {
     /// Pauses the phone's playhead if needed and returns the shown frame and its scene time for an instruction.
     func captureFrameForAnnotation() async -> (image: UIImage, time: Double)? {
         if isPlaying {
-            await act { [projectId] source in
+            guard await act({ [projectId] source in
                 try await source.pause(projectId: projectId)
-            }
+            }) else { return nil }
         }
-        guard let image = liveFrame, stream == .live else { return nil }
+        guard !isPlaying, let image = liveFrame, stream == .live else { return nil }
         let time = playback?.position ?? currentPosition
         return (image, min(max(0, time), max(duration, 0)))
     }
@@ -344,16 +344,21 @@ final class PreviewModel {
         await seek(to: element.start.isFinite ? max(0, element.start) : 0)
     }
 
-    private func act(_ action: @Sendable (any PreviewSource) async throws -> RemotePlaybackState) async {
+    @discardableResult
+    private func act(_ action: @Sendable (any PreviewSource) async throws -> RemotePlaybackState) async -> Bool {
+        var succeeded = false
         do {
             apply(try await action(source))
             actionError = nil
+            succeeded = true
         } catch is CancellationError {
-            return
+            await followTimeline()
+            return false
         } catch {
             actionError = Self.message(error)
         }
         await followTimeline()
+        return succeeded
     }
 
     func dismissActionError() {
@@ -423,7 +428,10 @@ final class PreviewModel {
 
     private func apply(_ state: RemotePlaybackState) {
         guard state.projectId == projectId else { return }
-        if let playback, state.scene != playback.scene { pendingSeek = nil }
+        if let playback, state.scene != playback.scene {
+            pendingSeek = nil
+            liveFrame = nil
+        }
         playback = state
         playbackReceivedAt = clock()
     }

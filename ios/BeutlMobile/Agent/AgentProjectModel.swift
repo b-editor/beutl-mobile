@@ -189,7 +189,13 @@ final class AgentProjectModel {
         case .newThread:
             guard let draft = newThread, let id = await draft.start(in: self) else { return .preview }
             // Only while this draft is still the one shown: a later draft keeps its unsent text.
-            if newThread === draft { select(threadId: id) }
+            if newThread === draft {
+                let leftoverDraft = draft.draft
+                let leftoverFrame = draft.frame
+                select(threadId: id)
+                if !leftoverDraft.isEmpty { threadModel(for: id).draft = leftoverDraft }
+                if let leftoverFrame { threadModel(for: id).frame = leftoverFrame }
+            }
             // The thread exists even when its first message was refused; the thread keeps the message and says why.
             return threadModel(for: id).actionError == nil ? .agent : .preview
         case .noThread:

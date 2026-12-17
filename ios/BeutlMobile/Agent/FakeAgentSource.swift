@@ -414,6 +414,8 @@ actor FakeAgentSource: AgentSource {
         isHoldingActions = true
     }
 
+    var hasHeldActions: Bool { !heldActions.isEmpty }
+
     func releaseActions() {
         isHoldingActions = false
         let held = heldActions
