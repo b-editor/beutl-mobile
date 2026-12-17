@@ -23,6 +23,8 @@ enum RemoteThreadMethods {
 
     /// The capability of Generative UI card responses, offered alongside `threads.write`.
     static let surfaceCapability = "threads.surface"
+    /// The capability of preview frame attachments on `threads/send`.
+    static let frameCapability = "threads.frame"
     static let respondSurface = "threads/respondSurface"
 }
 
@@ -258,7 +260,9 @@ actor RemoteAgentSource: AgentSource {
     {
         let params = try JSONValue.encode(RemoteThreadSendParams(
             projectId: projectId, threadId: threadId, text: text, frame: frame))
-        let result = try await act(RemoteThreadMethods.send, params: params)
+        let result = try await act(
+            RemoteThreadMethods.send, params: params,
+            capability: frame == nil ? RemoteThreadMethods.writeCapability : RemoteThreadMethods.frameCapability)
         return try decode(RemoteThreadSent.self, from: result, method: RemoteThreadMethods.send)
     }
 
