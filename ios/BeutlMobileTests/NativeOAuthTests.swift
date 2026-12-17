@@ -17,7 +17,7 @@ struct NativeOAuthTests {
         let authorization = oauth.authorization(key: key, deviceName: "Yuto's\niPhone", state: "s", verifier: "v")
         #expect(authorization.url.absoluteString.hasPrefix("https://beutl.example/api/auth/oauth2/authorize?"))
         let items = query(authorization.url)
-        #expect(items["client_id"] == "beutl-desktop")
+        #expect(items["client_id"] == "beutl-mobile")
         #expect(items["redirect_uri"] == "net.beditor.beutl-mobile:/oauth2/callback")
         #expect(items["scope"] == "beutl:desktop offline_access")
         #expect(items["resource"] == "https://beutl.example/api")

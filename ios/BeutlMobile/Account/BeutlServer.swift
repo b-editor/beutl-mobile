@@ -2,10 +2,11 @@ import Foundation
 
 /// Where the app signs in and which native OAuth client it uses.
 ///
-/// The app signs in through the same first-party native client as Beutl on the desktop
-/// (`beutl-desktop` in Beutl Web), with its own private-use redirect URI (RFC 8252 section 7.1).
+/// The app signs in through its own first-party native client (`beutl-mobile` in Beutl Web), with
+/// its own private-use redirect URI (RFC 8252 section 7.1). Older installed builds that still use
+/// `beutl-desktop` with this redirect URI remain accepted by Beutl Web.
 struct BeutlServer: Sendable, Hashable {
-    static let clientID = "beutl-desktop"
+    static let clientID = "beutl-mobile"
     static let callbackScheme = "net.beditor.beutl-mobile"
     static let redirectURI = "\(callbackScheme):/oauth2/callback"
     static let scope = "beutl:desktop offline_access"
