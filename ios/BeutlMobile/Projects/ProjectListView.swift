@@ -129,8 +129,13 @@ struct ProjectListView: View {
 
     private var list: some View {
         let sections = model.sections
+        let query = model.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hosted = query.isEmpty
+            ? model.hostedRepositories
+            : model.hostedRepositories.filter { $0.name.localizedStandardContains(query) }
+        let hasHosted = !hosted.isEmpty || model.hostedError != nil
         return ScrollView {
-            if sections.isEmpty {
+            if sections.isEmpty && !hasHosted {
                 Group {
                     if model.searchText.isEmpty {
                         ContentUnavailableView(
@@ -158,6 +163,38 @@ struct ProjectListView: View {
                         }
                     } header: {
                         SectionHeader(section: section)
+                    }
+                }
+                if hasHosted {
+                    Section {
+                        ForEach(hosted, id: \.id) { repository in
+                            hostedRow(repository)
+                        }
+                        if let error = model.hostedError {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label(error, systemImage: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(BeutlTheme.missing)
+                                Button(model.hostedOutcomeUnknown ? "Refresh Projects" : "Try Again") {
+                                    Task { await model.refresh() }
+                                }
+                                .buttonStyle(.glassProminent)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(BeutlTheme.surface, in: .rect(cornerRadius: 16))
+                        }
+                    } header: {
+                        HStack(spacing: 6) {
+                            Text("Hosted Repositories")
+                            Text("\(hosted.count)")
+                                .foregroundStyle(BeutlTheme.textTertiary)
+                            Spacer()
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(BeutlTheme.textSecondary)
+                        .padding(.top, 14)
+                        .padding(.bottom, 2)
+                        .accessibilityAddTraits(.isHeader)
                     }
                 }
             }
@@ -192,6 +229,22 @@ struct ProjectListView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    @ViewBuilder
+    private func hostedRow(_ repository: RemoteHostedRepository) -> some View {
+        Button {
+            Task {
+                if let project = await model.openHostedRepository(repository) {
+                    path = [ProjectRoute(id: project.id)]
+                }
+            }
+        } label: {
+            HostedRepositoryRowView(
+                repository: repository, isOpening: model.openingHostedId == repository.id)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.openingHostedId != nil || model.hostedOutcomeUnknown)
     }
 }
 

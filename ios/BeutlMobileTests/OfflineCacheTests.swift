@@ -84,6 +84,23 @@ struct RemoteCacheStoreTests {
         await store.updateThreads([renamed], host: "host", projectId: "p")
         #expect(await store.loadOpened(host: "host", projectId: "p")?.threads == [renamed])
     }
+
+    @Test func upsertingAProjectPreservesAppliedDeletions() async {
+        let root = temporaryCacheRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = RemoteCacheStore(root: root)
+        let second = RemoteProject(
+            id: "q", name: "Second", path: "/q.bep", isMissing: false, threadCount: 0, unreadThreadCount: 0,
+            agentState: .idle, isOpen: false)
+        await store.saveProjects([projectOne, second], host: "host")
+        await store.apply(
+            RemoteProjectsChanged(changed: [], removed: ["q"], order: ["p"]), host: "host")
+        let opened = RemoteProject(
+            id: "r", name: "Opened", path: "/r.bep", isMissing: false, threadCount: 0, unreadThreadCount: 0,
+            agentState: .idle, isOpen: true)
+        await store.upsertProject(opened, host: "host")
+        #expect(await store.loadProjects(host: "host")?.map(\.id) == ["r", "p"])
+    }
 }
 
 @Suite(.timeLimit(.minutes(1)))

@@ -50,6 +50,7 @@ final class RemoteControlClient: RemoteControlStatus {
         for capability in [
             RemoteProjectMethods.capability, RemoteThreadMethods.capability, RemoteThreadMethods.writeCapability,
             RemoteThreadMethods.surfaceCapability, RemoteThreadMethods.frameCapability, RemoteProjectCreateMethods.capability,
+            RemoteHostedRepositoryMethods.capability,
             RemotePlaybackMethods.capability, RemoteTimelineMethods.capability,
         ]
             where !options.capabilities.contains(capability)

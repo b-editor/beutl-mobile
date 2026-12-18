@@ -52,6 +52,13 @@ actor RemoteCacheStore {
         read([RemoteProject].self, from: projectsFile(host))
     }
 
+    /// Adds or replaces one project in the cached list in one operation, preserving concurrent `apply` changes.
+    func upsertProject(_ project: RemoteProject, host: String) {
+        let projects = loadProjects(host: host) ?? []
+        let merged = [project] + projects.filter { $0.id != project.id }
+        write(merged, to: projectsFile(host))
+    }
+
     /// Applies a `projects/changed` notification to the cached list, keeping the order rule the screen uses.
     func apply(_ change: RemoteProjectsChanged, host: String) {
         guard let projects = loadProjects(host: host) else { return }

@@ -15,6 +15,15 @@ enum RemoteProjectCreateMethods {
     static let create = "projects/create"
 }
 
+/// The hosted repository methods (`projects.hosted`), which extend `projects`.
+enum RemoteHostedRepositoryMethods {
+    static let capability = "projects.hosted"
+    static let list = "projects/hosted"
+    static let open = "projects/hosted/open"
+    /// A clone can take longer than an ordinary request; the phone still cancels it explicitly.
+    static let openTimeout: Duration = .seconds(600)
+}
+
 /// The desktop's Beutl does not list projects to phones; it is older than this app.
 struct RemoteProjectsUnsupportedError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
@@ -152,12 +161,29 @@ actor RemoteProjectListSource: ProjectListSource {
             retry: false)
         let created = try decode(RemoteProjectCreated.self, from: result, method: RemoteProjectCreateMethods.create)
         known.insert(created.project.id)
-        if let cache {
-            let existing = await cache.loadProjects(host: connection.hostFingerprint) ?? []
-            let merged = [created.project] + existing.filter { $0.id != created.project.id }
-            await cache.saveProjects(merged, host: connection.hostFingerprint)
-        }
+        await cache?.upsertProject(created.project, host: connection.hostFingerprint)
         return created.project
+    }
+
+    func hostedRepositories() async throws -> [RemoteHostedRepository] {
+        let result = try await call(
+            RemoteHostedRepositoryMethods.list, params: nil,
+            capability: RemoteHostedRepositoryMethods.capability)
+        return try decode(RemoteHostedRepositories.self, from: result, method: RemoteHostedRepositoryMethods.list)
+            .repositories
+    }
+
+    func openHostedRepository(id: String) async throws -> RemoteProjectOpened {
+        let params = try JSONValue.encode(RemoteHostedRepositoryOpenParams(repositoryId: id))
+        let result = try await call(
+            RemoteHostedRepositoryMethods.open, params: params,
+            capability: RemoteHostedRepositoryMethods.capability, retry: false,
+            timeout: RemoteHostedRepositoryMethods.openTimeout)
+        let opened = try decode(
+            RemoteProjectOpened.self, from: result, method: RemoteHostedRepositoryMethods.open)
+        known.insert(opened.project.id)
+        await cache?.upsertProject(opened.project, host: connection.hostFingerprint)
+        return opened
     }
 
     private enum Event: Sendable {
@@ -182,13 +208,17 @@ actor RemoteProjectListSource: ProjectListSource {
     /// the next one.
     private func call(
         _ method: String, params: JSONValue?,
-        capability: String = RemoteProjectMethods.capability, retry: Bool = true
+        capability: String = RemoteProjectMethods.capability, retry: Bool = true,
+        timeout: Duration? = nil
     ) async throws -> JSONValue {
         while true {
             try await waitUntilConnected()
             if let session = await connection.session, await !session.isClosed {
                 guard await session.supports(capability) else { throw RemoteProjectsUnsupportedError() }
                 do {
+                    if let timeout {
+                        return try await session.request(method, params: params, timeout: timeout)
+                    }
                     return try await session.request(method, params: params)
                 } catch let error as RemoteSessionClosedError {
                     if !retry { throw error }
