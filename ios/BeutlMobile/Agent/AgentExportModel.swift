@@ -258,9 +258,13 @@ struct AgentExportSheet: View {
 
     private func saveToPhotos(_ url: URL) {
         guard !isSaving else { return }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            saveMessage = String(localized: "The exported video file is no longer available.")
+            return
+        }
         isSaving = true
         saveMessage = nil
-        Task {
+        Task { @MainActor in
             defer { isSaving = false }
             do {
                 let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
@@ -269,7 +273,8 @@ struct AgentExportSheet: View {
                     return
                 }
                 try await PHPhotoLibrary.shared().performChanges {
-                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+                    let request = PHAssetCreationRequest.forAsset()
+                    request.addResource(with: .video, fileURL: url, options: nil)
                 }
                 saveMessage = String(localized: "Saved to Photos.")
             } catch {
