@@ -287,6 +287,17 @@ actor RemoteAgentSource: AgentSource {
         guard let fileTransfer else {
             throw RemoteRPCError(code: RemoteErrorCodes.internalError, message: "File transfer is not available.")
         }
+        while true {
+            try await waitUntilConnectedOrOffline()
+            if let session = await connection.session, await !session.isClosed {
+                guard await session.supports(RemoteMaterialMethods.capability) else {
+                    throw RemoteRPCError(code: RemoteErrorCodes.capabilityNotNegotiated,
+                                         message: "Update Beutl on the desktop to import materials from the phone.")
+                }
+                break
+            }
+            try await Task.sleep(for: retryDelay)
+        }
         let mediaType = UTType(filenameExtension: fileURL.pathExtension)?.preferredMIMEType
             ?? "application/octet-stream"
         let received = try await fileTransfer.upload(fileURL: fileURL, name: name, mediaType: mediaType)

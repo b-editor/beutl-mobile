@@ -190,6 +190,7 @@ struct AgentThreadView: View {
                     placeholder: permissions.isEmpty
                         ? String(localized: "Ask anything") : String(localized: "Send feedback to decline this request"),
                     isRunning: model.isRunning, isSending: model.isSending || model.isStopping,
+                    canSend: !model.isUploadingMaterial,
                     onSend: { Task { await model.send() } }, onStop: { Task { await model.stop() } },
                     onPickMedia: { showMediaPicker = true }
                 ) { form in

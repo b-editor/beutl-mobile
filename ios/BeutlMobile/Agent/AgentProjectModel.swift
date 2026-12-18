@@ -207,16 +207,27 @@ final class AgentProjectModel {
         }
     }
 
-    /// Imports a picked photo or video into the project's materials for the target the composer sends to.
-    func attachComposerMedia(fileURL: URL) async {
-        switch composerTarget {
+    /// Imports a picked photo or video into the project's materials for the target captured when the picker opened.
+    func attachComposerMedia(fileURL: URL, target: ComposerTarget? = nil,
+                             draft capturedDraft: AgentNewThreadModel? = nil) async {
+        switch target ?? composerTarget {
         case .thread(let id):
             await threadModel(for: id).attachMedia(fileURL: fileURL)
         case .newThread:
-            if let draft = newThread { await draft.attachMedia(fileURL: fileURL) }
+            if let draft = capturedDraft ?? newThread, draft === newThread { await draft.attachMedia(fileURL: fileURL) }
         case .noThread:
-            beginNewThread()
-            if let draft = newThread { await draft.attachMedia(fileURL: fileURL) }
+            if target == nil || composerTarget == .noThread {
+                beginNewThread()
+                if let draft = newThread { await draft.attachMedia(fileURL: fileURL) }
+            }
+        }
+    }
+
+    func setComposerError(_ message: String) {
+        switch composerTarget {
+        case .thread(let id): threadModel(for: id).actionError = message
+        case .newThread: newThread?.actionError = message
+        case .noThread: break
         }
     }
 

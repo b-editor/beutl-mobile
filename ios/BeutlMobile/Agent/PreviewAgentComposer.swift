@@ -35,10 +35,15 @@ struct PreviewAgentComposer: View {
         .onChange(of: pickerItem) { _, item in
             guard let item else { return }
             pickerItem = nil
+            let target = project.composerTarget
+            let draft = project.newThread
             Task {
-                guard let url = await loadPickedMediaFile(item) else { return }
+                guard let url = await loadPickedMediaFile(item) else {
+                    project.setComposerError(String(localized: "The selected photo or video could not be read."))
+                    return
+                }
                 defer { try? FileManager.default.removeItem(at: url) }
-                await project.attachComposerMedia(fileURL: url)
+                await project.attachComposerMedia(fileURL: url, target: target, draft: draft)
             }
         }
     }
@@ -51,6 +56,7 @@ struct PreviewAgentComposer: View {
             AgentComposer(
                 text: $project.composerDraft, placeholder: String(localized: "Ask anything"),
                 isRunning: thread.isRunning, isSending: isSending || thread.isSending || thread.isStopping,
+                canSend: !project.composerIsUploadingMaterial,
                 onSend: send, onStop: { Task { await thread.stop() } },
                 onPickMedia: { showMediaPicker = true }
             ) { form in
@@ -64,7 +70,8 @@ struct PreviewAgentComposer: View {
             if let draft = project.newThread {
                 AgentComposer(
                     text: $project.composerDraft, placeholder: String(localized: "Ask anything"),
-                    isSending: isSending || draft.isStarting, canSend: draft.provider?.isAvailable == true,
+                    isSending: isSending || draft.isStarting,
+                    canSend: draft.provider?.isAvailable == true && !project.composerIsUploadingMaterial,
                     onSend: send, onPickMedia: { showMediaPicker = true }
                 ) { form in
                     ProviderModelMenu(model: draft, form: form)

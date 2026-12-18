@@ -244,6 +244,10 @@ final class AgentThreadModel {
     @discardableResult
     func send() async -> Bool {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isUploadingMaterial else {
+            actionError = String(localized: "Wait for the photo or video to finish importing before sending.")
+            return false
+        }
         guard !text.isEmpty, !isSending else { return false }
         isSending = true
         defer { isSending = false }
@@ -271,6 +275,7 @@ final class AgentThreadModel {
     func attachMedia(fileURL: URL, name: String? = nil) async {
         guard !isUploadingMaterial else { return }
         isUploadingMaterial = true
+        material = nil
         defer { isUploadingMaterial = false }
         do {
             material = try await source.importMaterial(projectId: projectId, fileURL: fileURL, name: name)

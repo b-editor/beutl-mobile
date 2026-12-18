@@ -173,9 +173,10 @@ final class RemoteControlClient: RemoteControlStatus {
     func agentSource(forHost fingerprint: String?) -> any AgentSource {
         guard let fingerprint else { return EmptyAgentSource() }
         if let source = agentSources[fingerprint] { return source }
+        let fileTransfer = fileTransfer(forHost: fingerprint)
         let source = RemoteAgentSource(
-            connection: hostConnection(for: fingerprint), cache: cache,
-            fileTransfer: fileTransfer(forHost: fingerprint))
+            connection: fileTransfer?.connection ?? hostConnection(for: fingerprint), cache: cache,
+            fileTransfer: fileTransfer)
         agentSources[fingerprint] = source
         return source
     }

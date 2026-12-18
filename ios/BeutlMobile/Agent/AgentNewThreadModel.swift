@@ -42,7 +42,7 @@ final class AgentNewThreadModel {
     var model: RemoteAgentModel? { provider?.models.first { $0.id == modelId } }
 
     var canStart: Bool {
-        provider?.isAvailable == true && !isStarting
+        provider?.isAvailable == true && !isStarting && !isUploadingMaterial
             && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -113,6 +113,10 @@ final class AgentNewThreadModel {
         thread.draft = text
         thread.frame = frame
         thread.material = material
+        if let leftover = self.material, thread.material == nil {
+            thread.material = leftover
+            self.material = nil
+        }
         await thread.send()
         return threadId
     }
@@ -121,6 +125,7 @@ final class AgentNewThreadModel {
     func attachMedia(fileURL: URL, name: String? = nil) async {
         guard !isUploadingMaterial else { return }
         isUploadingMaterial = true
+        material = nil
         defer { isUploadingMaterial = false }
         do {
             material = try await source.importMaterial(projectId: projectId, fileURL: fileURL, name: name)

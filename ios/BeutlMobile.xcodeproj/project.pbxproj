@@ -280,6 +280,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Beutl;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Beutl does not use the camera. The video library it uses to show the preview can open it, so iOS asks for this text.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Beutl saves exported videos to your photo library when you ask it to.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Beutl does not record audio. The video library it uses to show the preview can open the microphone, so iOS asks for this text.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -313,6 +314,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Beutl;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Beutl does not use the camera. The video library it uses to show the preview can open it, so iOS asks for this text.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Beutl saves exported videos to your photo library when you ask it to.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Beutl does not record audio. The video library it uses to show the preview can open the microphone, so iOS asks for this text.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

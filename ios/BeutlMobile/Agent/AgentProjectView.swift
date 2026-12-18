@@ -399,7 +399,7 @@ struct AgentProjectView: View {
     private var exportMenuSection: some View {
         Section {
             Button("Export Video", systemImage: "square.and.arrow.up") {
-                if !exportModel.isActive {
+                if exportModel.isIdle {
                     exportModel.start(scene: preview.playback?.scene ?? model.opened?.previewScene)
                 }
                 showExportSheet = true
