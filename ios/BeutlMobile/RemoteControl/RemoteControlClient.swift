@@ -25,6 +25,7 @@ final class RemoteControlClient: RemoteControlStatus {
     @ObservationIgnored private let cache: RemoteCacheStore?
     @ObservationIgnored private let turnIceServers: @Sendable () async throws -> [RemoteIceServer]
     @ObservationIgnored private let fileHTTP: RemoteFileHTTP
+    @ObservationIgnored private let fileOrigin: URL?
     @ObservationIgnored private var connection: RemoteHostConnection?
     @ObservationIgnored private var sources: [String: RemoteProjectListSource] = [:]
     @ObservationIgnored private var agentSources: [String: RemoteAgentSource] = [:]
@@ -41,7 +42,8 @@ final class RemoteControlClient: RemoteControlStatus {
         backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30)],
         cache: RemoteCacheStore? = nil,
         turnIceServers: @escaping @Sendable () async throws -> [RemoteIceServer] = { PreviewIceServers.standard },
-        fileHTTP: @escaping RemoteFileHTTP = RemoteFileTransferClient.defaultHTTP
+        fileHTTP: @escaping RemoteFileHTTP = RemoteFileTransferClient.defaultHTTP,
+        fileOrigin: URL? = nil
     ) {
         self.identity = identity
         self.relay = relay
@@ -50,6 +52,7 @@ final class RemoteControlClient: RemoteControlStatus {
         self.cache = cache
         self.turnIceServers = turnIceServers
         self.fileHTTP = fileHTTP
+        self.fileOrigin = fileOrigin
         var options = options
         for capability in [
             RemoteProjectMethods.capability, RemoteThreadMethods.capability, RemoteThreadMethods.writeCapability,
@@ -92,6 +95,7 @@ final class RemoteControlClient: RemoteControlStatus {
         }
         let relay = RemoteRelayClient(key: identity.publicKey, configuration: configuration)
         let options = RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: version))
+        let serverOrigin = account.server.origin
         return RemoteControlClient(
             identity: identity, relay: relay, options: options, cache: .shared,
             turnIceServers: {
@@ -102,8 +106,14 @@ final class RemoteControlClient: RemoteControlStatus {
             fileHTTP: {
                 [weak account] request in
                 guard let account else { throw RemoteTransportClosedError() }
+                guard let url = request.url,
+                      RemoteFileTransferClient.isAllowedRelayURL(url, origin: serverOrigin) else {
+                    throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
+                                         message: "The desktop returned an unexpected Beutl Web file URL.")
+                }
                 return try await account.send(request)
-            })
+            },
+            fileOrigin: serverOrigin)
     }
 
     func setActive(_ isActive: Bool) {
@@ -178,7 +188,8 @@ final class RemoteControlClient: RemoteControlStatus {
     func fileTransfer(forHost fingerprint: String?) -> RemoteFileTransferClient? {
         guard let fingerprint else { return nil }
         if let source = fileSources[fingerprint] { return source }
-        let source = RemoteFileTransferClient(connection: hostConnection(for: fingerprint), http: fileHTTP)
+        let source = RemoteFileTransferClient(
+            connection: hostConnection(for: fingerprint), http: fileHTTP, allowedOrigin: fileOrigin)
         fileSources[fingerprint] = source
         return source
     }

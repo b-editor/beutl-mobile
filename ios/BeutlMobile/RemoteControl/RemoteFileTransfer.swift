@@ -19,11 +19,16 @@ final class RemoteFileTransferClient: Sendable {
     let connection: RemoteHostConnection
     private let http: RemoteFileHTTP
     private let timeout: Duration
+    private let allowedOrigin: URL?
 
-    init(connection: RemoteHostConnection, http: @escaping RemoteFileHTTP,
+    /// The desktop caps transfers at 64 MiB; relay fallback keeps whole-file AES-GCM buffers bounded by the same limit.
+    static let maxRelayFileSize = 64 * 1024 * 1024
+
+    init(connection: RemoteHostConnection, http: @escaping RemoteFileHTTP, allowedOrigin: URL? = nil,
          timeout: Duration = .seconds(600)) {
         self.connection = connection
         self.http = http
+        self.allowedOrigin = allowedOrigin
         self.timeout = timeout
     }
 
@@ -33,33 +38,65 @@ final class RemoteFileTransferClient: Sendable {
         return (data, response)
     }
 
+    /// Whether a relay URL targets the account's Beutl Web origin and file-transfer route.
+    static func isAllowedRelayURL(_ url: URL, origin: URL?) -> Bool {
+        guard let origin,
+              let scheme = url.scheme?.lowercased(), scheme == origin.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = url.host?.lowercased(), host == origin.host?.lowercased(),
+              effectivePort(url) == effectivePort(origin),
+              url.path.hasPrefix("/api/v3/remote/files/") else { return false }
+        return true
+    }
+
+    private static func effectivePort(_ url: URL) -> Int? {
+        if let port = url.port { return port }
+        switch url.scheme?.lowercased() {
+        case "https": return 443
+        case "http": return 80
+        default: return nil
+        }
+    }
+
     /// Uploads a file to the desktop and returns the file stored on the host.
     func upload(fileURL: URL, name: String? = nil, mediaType: String) async throws -> RemoteFileReceived {
-        let data = try Data(contentsOf: fileURL)
-        let fileName = name ?? fileURL.lastPathComponent
-        let fileNameUTF8 = fileName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let begin = try JSONValue.encode(RemoteFileUploadParams(
-            name: fileNameUTF8, mediaType: mediaType, size: data.count))
+        let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+        let fileName = (name ?? fileURL.lastPathComponent).trimmingCharacters(in: .whitespacesAndNewlines)
+        let begin = try JSONValue.encode(RemoteFileUploadParams(name: fileName, mediaType: mediaType, size: size))
         let result = try await connection.request(RemoteFileMethods.uploadBegin, params: begin, timeout: timeout)
         let transfer = try decode(RemoteFileTransfer.self, from: result, method: RemoteFileMethods.uploadBegin)
-        let sha256 = hexDigest(data)
+        var hasher = SHA256()
+
         switch transfer.mode {
         case .direct:
             let chunkSize = max(1, transfer.chunkSize ?? 64 * 1024)
+            let handle = try FileHandle(forReadingFrom: fileURL)
+            defer { try? handle.close() }
             var offset = 0
-            while offset < data.count {
-                let end = min(data.count, offset + chunkSize)
-                let chunk = data.subdata(in: offset..<end).base64EncodedString()
+            while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
+                hasher.update(data: chunk)
                 let params = try JSONValue.encode(RemoteFileChunkParams(
-                    transferId: transfer.transferId, offset: offset, data: chunk))
+                    transferId: transfer.transferId, offset: offset, data: chunk.base64EncodedString()))
                 _ = try await connection.request(RemoteFileMethods.uploadChunk, params: params, timeout: timeout)
-                offset = end
+                offset += chunk.count
+            }
+            guard offset == size else {
+                throw RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "The file changed during upload.")
             }
         case .relay:
-            guard let key = transfer.key.flatMap({ Data(base64Encoded: $0) }),
-                  let url = transfer.url.flatMap(URL.init(string:)) else {
-                throw RemoteRPCError(code: RemoteErrorCodes.internalError, message: "The transfer is missing its Beutl Web settings.")
+            guard size <= Self.maxRelayFileSize else {
+                throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
+                                     message: "The file is too large for the Beutl Web fallback (64 MiB maximum).")
             }
+            guard let key = transfer.key.flatMap({ Data(base64Encoded: $0) }),
+                  let url = transfer.url.flatMap(URL.init(string:)),
+                  Self.isAllowedRelayURL(url, origin: allowedOrigin) else {
+                throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
+                                     message: "The desktop returned an unexpected Beutl Web file URL.")
+            }
+            let data = try Data(contentsOf: fileURL)
+            hasher.update(data: data)
             let encrypted = try encrypt(data, key: SymmetricKey(data: key))
             var request = URLRequest(url: url)
             request.httpMethod = "PUT"
@@ -71,7 +108,8 @@ final class RemoteFileTransferClient: Sendable {
                                      message: "Beutl Web rejected the temporary file (\(response.statusCode)).")
             }
         }
-        let finish = try JSONValue.encode(RemoteFileFinishParams(transferId: transfer.transferId, sha256: sha256))
+        let finish = try JSONValue.encode(RemoteFileFinishParams(
+            transferId: transfer.transferId, sha256: hexDigest(hasher.finalize())))
         let received = try await connection.request(RemoteFileMethods.uploadFinish, params: finish, timeout: timeout)
         return try decode(RemoteFileReceived.self, from: received, method: RemoteFileMethods.uploadFinish)
     }
@@ -81,46 +119,85 @@ final class RemoteFileTransferClient: Sendable {
         let begin = try JSONValue.encode(RemoteFileDownloadParams(offerId: offerId))
         let result = try await connection.request(RemoteFileMethods.downloadBegin, params: begin, timeout: timeout)
         let transfer = try decode(RemoteFileTransfer.self, from: result, method: RemoteFileMethods.downloadBegin)
-        let data: Data
-        switch transfer.mode {
-        case .direct:
-            let chunkSize = max(1, transfer.chunkSize ?? 64 * 1024)
-            var assembled = Data()
-            var offset = 0
-            var done = false
-            while !done {
-                let params = try JSONValue.encode(RemoteFileDownloadChunkParams(
-                    transferId: transfer.transferId, offset: offset, length: chunkSize))
-                let chunkResult = try await connection.request(
-                    RemoteFileMethods.downloadChunk, params: params, timeout: timeout)
-                let chunk = try decode(
-                    RemoteFileDownloadChunk.self, from: chunkResult, method: RemoteFileMethods.downloadChunk)
-                guard let bytes = Data(base64Encoded: chunk.data) else {
-                    throw RemoteRPCError(code: RemoteErrorCodes.internalError,
-                                         message: "The desktop sent a malformed chunk.")
-                }
-                assembled.append(bytes)
-                offset += bytes.count
-                done = chunk.done
-            }
-            data = assembled
-        case .relay:
-            guard let key = transfer.key.flatMap({ Data(base64Encoded: $0) }),
-                  let url = transfer.url.flatMap(URL.init(string:)) else {
-                throw RemoteRPCError(code: RemoteErrorCodes.internalError, message: "The transfer is missing its Beutl Web settings.")
-            }
-            let (encrypted, response) = try await http(URLRequest(url: url))
-            guard (200..<300).contains(response.statusCode) else {
-                throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
-                                     message: "Beutl Web could not provide the temporary file (\(response.statusCode)).")
-            }
-            data = try decrypt(encrypted, key: SymmetricKey(data: key))
-        }
-        try FileManager.default.createDirectory(
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(
             at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: destination, options: .atomic)
+        let temporary = destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(destination.lastPathComponent).\(UUID().uuidString).tmp")
+        defer { try? fileManager.removeItem(at: temporary) }
+        do {
+            switch transfer.mode {
+            case .direct:
+                let chunkSize = max(1, transfer.chunkSize ?? 64 * 1024)
+                guard fileManager.createFile(atPath: temporary.path, contents: nil) else {
+                    throw RemoteRPCError(code: RemoteErrorCodes.internalError,
+                                         message: "The downloaded file could not be created.")
+                }
+                let handle = try FileHandle(forWritingTo: temporary)
+                do {
+                    var offset = 0
+                    var done = (transfer.size ?? 0) == 0
+                    while !done {
+                        let params = try JSONValue.encode(RemoteFileDownloadChunkParams(
+                            transferId: transfer.transferId, offset: offset, length: chunkSize))
+                        let chunkResult = try await connection.request(
+                            RemoteFileMethods.downloadChunk, params: params, timeout: timeout)
+                        let chunk = try decode(
+                            RemoteFileDownloadChunk.self, from: chunkResult, method: RemoteFileMethods.downloadChunk)
+                        guard let bytes = Data(base64Encoded: chunk.data) else {
+                            throw RemoteRPCError(code: RemoteErrorCodes.internalError,
+                                                 message: "The desktop sent a malformed chunk.")
+                        }
+                        try handle.write(contentsOf: bytes)
+                        offset += bytes.count
+                        done = chunk.done
+                    }
+                    try handle.close()
+                } catch {
+                    try? handle.close()
+                    throw error
+                }
+            case .relay:
+                guard let key = transfer.key.flatMap({ Data(base64Encoded: $0) }),
+                      let url = transfer.url.flatMap(URL.init(string:)),
+                      Self.isAllowedRelayURL(url, origin: allowedOrigin) else {
+                    throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
+                                         message: "The desktop returned an unexpected Beutl Web file URL.")
+                }
+                if let size = transfer.size, size > Self.maxRelayFileSize {
+                    throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
+                                         message: "The file is too large for the Beutl Web fallback (64 MiB maximum).")
+                }
+                let (encrypted, response) = try await http(URLRequest(url: url))
+                guard (200..<300).contains(response.statusCode) else {
+                    throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
+                                         message: "Beutl Web could not provide the temporary file (\(response.statusCode)).")
+                }
+                guard encrypted.count <= Self.maxRelayFileSize + 28 else {
+                    throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
+                                         message: "The temporary file is too large.")
+                }
+                let data = try decrypt(encrypted, key: SymmetricKey(data: key))
+                try data.write(to: temporary, options: .atomic)
+            }
+            if fileManager.fileExists(atPath: destination.path) {
+                _ = try fileManager.replaceItemAt(destination, withItemAt: temporary)
+            } else {
+                try fileManager.moveItem(at: temporary, to: destination)
+            }
+        } catch {
+            try? fileManager.removeItem(at: temporary)
+            throw error
+        }
+        // Once the file is durably in place, completion is sent even if the caller cancelled meanwhile. This
+        // deletes a relay temporary object and gives the received file a clean finish.
         let finish = try JSONValue.encode(RemoteFileFinishParams(transferId: transfer.transferId))
-        _ = try await connection.request(RemoteFileMethods.downloadFinish, params: finish, timeout: timeout)
+        let connection = self.connection
+        let timeout = self.timeout
+        let finishTask = Task {
+            try await connection.request(RemoteFileMethods.downloadFinish, params: finish, timeout: timeout)
+        }
+        _ = try await finishTask.value
         return destination
     }
 
@@ -158,7 +235,7 @@ final class RemoteFileTransferClient: Sendable {
         }
     }
 
-    private func hexDigest(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    private func hexDigest(_ digest: SHA256.Digest) -> String {
+        digest.map { String(format: "%02x", $0) }.joined()
     }
 }
