@@ -53,6 +53,8 @@ struct AgentProjectView: View {
     @State private var swipeBase: Double?
     /// The preview's model; it runs while the project is open in the foreground.
     @State private var preview: PreviewModel
+    @State private var exportModel: AgentExportModel
+    @State private var showExportSheet = false
     @State private var annotation = PreviewFrameAnnotation()
     @State private var size: CGSize = .zero
     /// The player's frame in global coordinates where it rests, unmoved by the preview's slide.
@@ -79,6 +81,7 @@ struct AgentProjectView: View {
         _progress = State(initialValue: frozenProgress ?? ProjectSwitchTransition.progress(of: mode))
         _preview = State(initialValue: PreviewModel(
             projectId: project.id, source: previewSource, quality: mode == .preview ? .full : .background))
+        _exportModel = State(initialValue: AgentExportModel(projectId: project.id, source: source))
         self.backdrop = backdrop
         self.startsFullScreen = startsFullScreen && mode == .preview
         self.frozenProgress = frozenProgress
@@ -196,6 +199,9 @@ struct AgentProjectView: View {
         }
         .onChange(of: previewNeedsFullQuality, initial: true) { _, full in
             Task { await preview.setQuality(full ? .full : .background) }
+        }
+        .sheet(isPresented: $showExportSheet) {
+            AgentExportSheet(model: exportModel)
         }
     }
 
@@ -386,6 +392,20 @@ struct AgentProjectView: View {
                 sceneRows
             }
         }
+        exportMenuSection
+    }
+
+    @ViewBuilder
+    private var exportMenuSection: some View {
+        Section {
+            Button("Export Video", systemImage: "square.and.arrow.up") {
+                if !exportModel.isActive {
+                    exportModel.start(scene: preview.playback?.scene ?? model.opened?.previewScene)
+                }
+                showExportSheet = true
+            }
+            .disabled(isReadOnly)
+        }
     }
 
     /// The threads as the desktop lists them, the one shown checked.
@@ -411,6 +431,7 @@ struct AgentProjectView: View {
             Button("New Thread", systemImage: "square.and.pencil") { model.beginNewThread() }
                 .disabled(isReadOnly)
         }
+        exportMenuSection
         Section {
             threadRows
         }
@@ -428,6 +449,7 @@ struct AgentProjectView: View {
             Button("New Thread", systemImage: "square.and.pencil") { model.beginNewThread() }
                 .disabled(isReadOnly)
         }
+        exportMenuSection
         Section("Threads") {
             threadRows
         }

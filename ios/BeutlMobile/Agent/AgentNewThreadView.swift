@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 /// A thread not started yet: what it will run on, then the composer, whose model control chooses the provider, the
 /// model and the effort, as T3 Code's mobile app starts a thread (MIT, see THIRD_PARTY_NOTICES.md).
@@ -7,6 +8,8 @@ struct AgentNewThreadView: View {
     let project: AgentProjectModel
     let onStarted: (String) -> Void
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var showMediaPicker = false
+    @State private var pickerItem: PhotosPickerItem?
 
     private var maxWidth: CGFloat { sizeClass == .regular ? 960 : .infinity }
 
@@ -28,10 +31,19 @@ struct AgentNewThreadView: View {
                         FrameAttachmentChip(frame: frame) { model.frame = nil }
                             .padding(.horizontal, 12)
                     }
+                    if let material = model.material {
+                        MaterialAttachmentChip(material: material, isUploading: model.isUploadingMaterial) {
+                            model.material = nil
+                        }
+                        .padding(.horizontal, 12)
+                    } else if model.isUploadingMaterial {
+                        StatusCapsule(text: String(localized: "Sending photo or video…"), symbol: "arrow.up.circle")
+                            .padding(.horizontal, 16)
+                    }
                     AgentComposer(
                         text: $model.draft, placeholder: String(localized: "Ask anything"),
                         isSending: model.isStarting, canSend: model.provider?.isAvailable == true,
-                        onSend: start
+                        onSend: start, onPickMedia: { showMediaPicker = true }
                     ) { form in
                         ProviderModelMenu(model: model, form: form)
                     }
@@ -43,6 +55,20 @@ struct AgentNewThreadView: View {
                 .animation(.easeOut(duration: 0.22), value: model.actionError)
             }
             .task { await model.load() }
+            .photosPicker(isPresented: $showMediaPicker, selection: $pickerItem,
+                          matching: .any(of: [.images, .videos]))
+            .onChange(of: pickerItem) { _, item in
+                guard let item else { return }
+                pickerItem = nil
+                Task {
+                    guard let url = await loadPickedMediaFile(item) else {
+                        model.actionError = String(localized: "The selected photo or video could not be read.")
+                        return
+                    }
+                    defer { try? FileManager.default.removeItem(at: url) }
+                    await model.attachMedia(fileURL: url)
+                }
+            }
     }
 
     @ViewBuilder

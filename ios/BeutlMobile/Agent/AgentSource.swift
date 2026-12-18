@@ -46,6 +46,28 @@ protocol AgentSource: Sendable {
     func send(projectId: String, threadId: String, text: String, frame: RemoteFrameAttachment?) async throws
         -> RemoteThreadSent
 
+    /// `threads/send` with project material files attached (`threads.files`).
+    func send(projectId: String, threadId: String, text: String, frame: RemoteFrameAttachment?,
+              files: [RemoteThreadFileAttachment]?) async throws -> RemoteThreadSent
+
+    /// `files/upload*` and `materials/import`: copy a photo or video from the phone into the project's materials.
+    func importMaterial(projectId: String, fileURL: URL, name: String?) async throws -> RemoteMaterial
+
+    /// `exports/start`: export a scene of the project on the desktop.
+    func startExport(projectId: String, scene: String?) async throws -> RemoteExport
+
+    /// `exports/status`.
+    func exportStatus(exportId: String) async throws -> RemoteExport
+
+    /// `exports/cancel`.
+    func cancelExport(exportId: String) async throws -> RemoteExport
+
+    /// `exports/changed` notifications while the screen lives.
+    func exportChanges() async -> AsyncStream<RemoteExport>
+
+    /// `files/downloadBegin` and the transfer: download a completed export to a phone file.
+    func downloadExport(offerId: String, to destination: URL) async throws -> URL
+
     /// `threads/respondPermission`: answers a permission request. `-32018` once it was answered elsewhere.
     func respondPermission(projectId: String, threadId: String, requestId: String,
                            decision: RemotePermissionDecision) async throws
@@ -60,6 +82,41 @@ protocol AgentSource: Sendable {
     /// `threads/respondSurface`: records a choice or form result on a Generative UI card, with its optional prompt or
     /// safe `beutl://` link (`threads.surface`).
     func respondSurface(projectId: String, threadId: String, answer: AgentSurfaceAnswer) async throws
+}
+
+extension AgentSource {
+    /// Older sources and test fakes only need the original `threads/send`; a real desktop implements the file overload.
+    func send(projectId: String, threadId: String, text: String, frame: RemoteFrameAttachment?,
+              files: [RemoteThreadFileAttachment]?) async throws -> RemoteThreadSent {
+        if files?.isEmpty ?? true {
+            return try await send(projectId: projectId, threadId: threadId, text: text, frame: frame)
+        }
+        throw RemoteThreadActionsUnsupportedError()
+    }
+
+    func importMaterial(projectId: String, fileURL: URL, name: String?) async throws -> RemoteMaterial {
+        throw RemoteThreadActionsUnsupportedError()
+    }
+
+    func startExport(projectId: String, scene: String?) async throws -> RemoteExport {
+        throw RemoteThreadActionsUnsupportedError()
+    }
+
+    func exportStatus(exportId: String) async throws -> RemoteExport {
+        throw RemoteThreadActionsUnsupportedError()
+    }
+
+    func cancelExport(exportId: String) async throws -> RemoteExport {
+        throw RemoteThreadActionsUnsupportedError()
+    }
+
+    func exportChanges() async -> AsyncStream<RemoteExport> {
+        AsyncStream { $0.finish() }
+    }
+
+    func downloadExport(offerId: String, to destination: URL) async throws -> URL {
+        throw RemoteThreadActionsUnsupportedError()
+    }
 }
 
 /// A response to a Generative UI card: what to record (an option or a form result) and what the card's action runs.
@@ -122,6 +179,27 @@ struct EmptyAgentSource: AgentSource {
     func send(projectId: String, threadId: String, text: String, frame: RemoteFrameAttachment?) async throws
         -> RemoteThreadSent
     {
+        throw RemoteNotConnectedError()
+    }
+
+    func send(projectId: String, threadId: String, text: String, frame: RemoteFrameAttachment?,
+              files: [RemoteThreadFileAttachment]?) async throws -> RemoteThreadSent {
+        throw RemoteNotConnectedError()
+    }
+
+    func importMaterial(projectId: String, fileURL: URL, name: String?) async throws -> RemoteMaterial {
+        throw RemoteNotConnectedError()
+    }
+
+    func startExport(projectId: String, scene: String?) async throws -> RemoteExport { throw RemoteNotConnectedError() }
+    func exportStatus(exportId: String) async throws -> RemoteExport { throw RemoteNotConnectedError() }
+    func cancelExport(exportId: String) async throws -> RemoteExport { throw RemoteNotConnectedError() }
+
+    func exportChanges() async -> AsyncStream<RemoteExport> {
+        AsyncStream { $0.finish() }
+    }
+
+    func downloadExport(offerId: String, to destination: URL) async throws -> URL {
         throw RemoteNotConnectedError()
     }
 

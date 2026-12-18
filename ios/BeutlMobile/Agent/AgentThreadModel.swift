@@ -32,6 +32,10 @@ final class AgentThreadModel {
     var draft = ""
     /// A preview frame attached to the message the composer sends, until it is sent or removed.
     var frame: RemoteFrameAttachment?
+    /// A photo or video imported into the project's materials, attached to the composer's next message.
+    var material: RemoteMaterial?
+    /// A picked photo or video is uploading and being imported on the desktop.
+    private(set) var isUploadingMaterial = false
     /// A message is on its way to the desktop.
     private(set) var isSending = false
     /// A Stop is on its way to the desktop.
@@ -244,16 +248,36 @@ final class AgentThreadModel {
         isSending = true
         defer { isSending = false }
         let frame = frame
+        let material = material
+        let files = material.map {
+            [RemoteThreadFileAttachment(path: $0.path, name: $0.name, mediaType: $0.mediaType)]
+        }
         do {
-            let sent = try await source.send(projectId: projectId, threadId: threadId, text: text, frame: frame)
+            let sent = try await source.send(
+                projectId: projectId, threadId: threadId, text: text, frame: frame, files: files)
             actionError = nil
             if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
             if self.frame == frame { self.frame = nil }
+            if self.material == material { self.material = nil }
             if sent.isQueued == true { queuedMessages += 1 }
             return true
         } catch {
             actionError = AgentActionError.message(error)
             return false
+        }
+    }
+
+    /// Uploads a picked photo or video and imports it into the project's resources as a material.
+    func attachMedia(fileURL: URL, name: String? = nil) async {
+        guard !isUploadingMaterial else { return }
+        isUploadingMaterial = true
+        defer { isUploadingMaterial = false }
+        do {
+            material = try await source.importMaterial(projectId: projectId, fileURL: fileURL, name: name)
+            actionError = nil
+        } catch is CancellationError {
+        } catch {
+            actionError = String(localized: "The photo or video could not be sent. \(AgentActionError.message(error))")
         }
     }
 

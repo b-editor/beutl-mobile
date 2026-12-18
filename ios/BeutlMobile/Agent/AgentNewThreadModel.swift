@@ -26,6 +26,9 @@ final class AgentNewThreadModel {
     var draft = ""
     /// A preview frame attached to the thread's first message.
     var frame: RemoteFrameAttachment?
+    /// A photo or video imported into the project's materials, attached to the thread's first message.
+    var material: RemoteMaterial?
+    private(set) var isUploadingMaterial = false
     private(set) var isStarting = false
     /// Why the thread could not be started, until dismissed.
     var actionError: String?
@@ -90,6 +93,7 @@ final class AgentNewThreadModel {
     func start(in project: AgentProjectModel) async -> String? {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let frame = frame
+        let material = material
         guard canStart, let providerId else { return nil }
         isStarting = true
         defer { isStarting = false }
@@ -104,10 +108,26 @@ final class AgentNewThreadModel {
         actionError = nil
         if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
         if self.frame == frame { self.frame = nil }
+        if self.material == material { self.material = nil }
         let thread = project.threadModel(for: threadId)
         thread.draft = text
         thread.frame = frame
+        thread.material = material
         await thread.send()
         return threadId
+    }
+
+    /// Uploads a picked photo or video and imports it into the project's resources as a material.
+    func attachMedia(fileURL: URL, name: String? = nil) async {
+        guard !isUploadingMaterial else { return }
+        isUploadingMaterial = true
+        defer { isUploadingMaterial = false }
+        do {
+            material = try await source.importMaterial(projectId: projectId, fileURL: fileURL, name: name)
+            actionError = nil
+        } catch is CancellationError {
+        } catch {
+            actionError = String(localized: "The photo or video could not be sent. \(AgentActionError.message(error))")
+        }
     }
 }

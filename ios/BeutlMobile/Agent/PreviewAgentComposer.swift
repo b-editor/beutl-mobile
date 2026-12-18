@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 /// The agent's composer under the preview's timeline. It sends to what the agent screen shows, the thread or the new
 /// thread's draft, holding that one's unsent text, and calls `onSent` once the desktop takes the message. A refusal
@@ -7,6 +8,8 @@ struct PreviewAgentComposer: View {
     @Bindable var project: AgentProjectModel
     let onSent: () -> Void
     @State private var isSending = false
+    @State private var showMediaPicker = false
+    @State private var pickerItem: PhotosPickerItem?
 
     var body: some View {
         VStack(spacing: 10) {
@@ -17,9 +20,27 @@ struct PreviewAgentComposer: View {
             if let frame = project.composerFrame {
                 FrameAttachmentChip(frame: frame) { project.composerFrame = nil }
             }
+            if let material = project.composerMaterial {
+                MaterialAttachmentChip(material: material, isUploading: project.composerIsUploadingMaterial) {
+                    project.composerMaterial = nil
+                }
+            } else if project.composerIsUploadingMaterial {
+                StatusCapsule(text: String(localized: "Sending photo or video…"), symbol: "arrow.up.circle")
+            }
             composer
         }
         .animation(.easeOut(duration: 0.22), value: actionError)
+        .photosPicker(isPresented: $showMediaPicker, selection: $pickerItem,
+                      matching: .any(of: [.images, .videos]))
+        .onChange(of: pickerItem) { _, item in
+            guard let item else { return }
+            pickerItem = nil
+            Task {
+                guard let url = await loadPickedMediaFile(item) else { return }
+                defer { try? FileManager.default.removeItem(at: url) }
+                await project.attachComposerMedia(fileURL: url)
+            }
+        }
     }
 
     @ViewBuilder
@@ -30,7 +51,8 @@ struct PreviewAgentComposer: View {
             AgentComposer(
                 text: $project.composerDraft, placeholder: String(localized: "Ask anything"),
                 isRunning: thread.isRunning, isSending: isSending || thread.isSending || thread.isStopping,
-                onSend: send, onStop: { Task { await thread.stop() } }
+                onSend: send, onStop: { Task { await thread.stop() } },
+                onPickMedia: { showMediaPicker = true }
             ) { form in
                 if let modelName = thread.timeline.model ?? project.thread(id)?.model {
                     ThreadModelMenu(
@@ -43,7 +65,7 @@ struct PreviewAgentComposer: View {
                 AgentComposer(
                     text: $project.composerDraft, placeholder: String(localized: "Ask anything"),
                     isSending: isSending || draft.isStarting, canSend: draft.provider?.isAvailable == true,
-                    onSend: send
+                    onSend: send, onPickMedia: { showMediaPicker = true }
                 ) { form in
                     ProviderModelMenu(model: draft, form: form)
                 }
