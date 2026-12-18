@@ -129,6 +129,11 @@ final class RemoteFileTransferClient: Sendable {
             switch transfer.mode {
             case .direct:
                 let chunkSize = max(1, transfer.chunkSize ?? 64 * 1024)
+                guard let expectedSize = transfer.size, expectedSize >= 0,
+                      expectedSize <= Self.maxRelayFileSize else {
+                    throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
+                                         message: "The desktop returned an invalid file size.")
+                }
                 guard fileManager.createFile(atPath: temporary.path, contents: nil) else {
                     throw RemoteRPCError(code: RemoteErrorCodes.internalError,
                                          message: "The downloaded file could not be created.")
@@ -136,10 +141,11 @@ final class RemoteFileTransferClient: Sendable {
                 let handle = try FileHandle(forWritingTo: temporary)
                 do {
                     var offset = 0
-                    var done = (transfer.size ?? 0) == 0
-                    while !done {
+                    while offset < expectedSize {
+                        let remaining = expectedSize - offset
+                        let requested = min(chunkSize, remaining)
                         let params = try JSONValue.encode(RemoteFileDownloadChunkParams(
-                            transferId: transfer.transferId, offset: offset, length: chunkSize))
+                            transferId: transfer.transferId, offset: offset, length: requested))
                         let chunkResult = try await connection.request(
                             RemoteFileMethods.downloadChunk, params: params, timeout: timeout)
                         let chunk = try decode(
@@ -148,9 +154,20 @@ final class RemoteFileTransferClient: Sendable {
                             throw RemoteRPCError(code: RemoteErrorCodes.internalError,
                                                  message: "The desktop sent a malformed chunk.")
                         }
+                        guard bytes.count <= requested, offset + bytes.count <= expectedSize, bytes.count > 0 else {
+                            throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
+                                                 message: "The desktop sent an invalid file chunk.")
+                        }
                         try handle.write(contentsOf: bytes)
                         offset += bytes.count
-                        done = chunk.done
+                        if chunk.done && offset != expectedSize {
+                            throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
+                                                 message: "The desktop ended the download early.")
+                        }
+                    }
+                    guard offset == expectedSize else {
+                        throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
+                                             message: "The downloaded file size does not match.")
                     }
                     try handle.close()
                 } catch {
@@ -178,6 +195,10 @@ final class RemoteFileTransferClient: Sendable {
                                          message: "The temporary file is too large.")
                 }
                 let data = try decrypt(encrypted, key: SymmetricKey(data: key))
+                guard let expectedSize = transfer.size, data.count == expectedSize else {
+                    throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
+                                         message: "The downloaded file size does not match.")
+                }
                 try data.write(to: temporary, options: .atomic)
             }
             if fileManager.fileExists(atPath: destination.path) {
