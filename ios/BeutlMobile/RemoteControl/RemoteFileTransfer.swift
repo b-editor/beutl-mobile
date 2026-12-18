@@ -23,6 +23,7 @@ final class RemoteFileTransferClient: Sendable {
 
     /// The desktop caps transfers at 64 MiB; relay fallback keeps whole-file AES-GCM buffers bounded by the same limit.
     static let maxRelayFileSize = 64 * 1024 * 1024
+    static let maxDirectFileSize = 4 * 1024 * 1024 * 1024
 
     init(connection: RemoteHostConnection, http: @escaping RemoteFileHTTP, allowedOrigin: URL? = nil,
          timeout: Duration = .seconds(600)) {
@@ -129,8 +130,8 @@ final class RemoteFileTransferClient: Sendable {
             switch transfer.mode {
             case .direct:
                 let chunkSize = max(1, transfer.chunkSize ?? 64 * 1024)
-                guard let expectedSize = transfer.size, expectedSize >= 0,
-                      expectedSize <= Self.maxRelayFileSize else {
+                let expectedSize = transfer.size ?? 0
+                guard expectedSize >= 0, expectedSize <= Self.maxDirectFileSize else {
                     throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
                                          message: "The desktop returned an invalid file size.")
                 }
@@ -141,6 +142,7 @@ final class RemoteFileTransferClient: Sendable {
                 let handle = try FileHandle(forWritingTo: temporary)
                 do {
                     var offset = 0
+                    var done = expectedSize == 0
                     while offset < expectedSize {
                         let remaining = expectedSize - offset
                         let requested = min(chunkSize, remaining)
@@ -164,10 +166,11 @@ final class RemoteFileTransferClient: Sendable {
                             throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
                                                  message: "The desktop ended the download early.")
                         }
+                        done = chunk.done
                     }
-                    guard offset == expectedSize else {
+                    guard offset == expectedSize, done else {
                         throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
-                                             message: "The downloaded file size does not match.")
+                                             message: "The desktop did not finish the download at the advertised size.")
                     }
                     try handle.close()
                 } catch {
@@ -195,7 +198,7 @@ final class RemoteFileTransferClient: Sendable {
                                          message: "The temporary file is too large.")
                 }
                 let data = try decrypt(encrypted, key: SymmetricKey(data: key))
-                guard let expectedSize = transfer.size, data.count == expectedSize else {
+                if let expectedSize = transfer.size, data.count != expectedSize {
                     throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
                                          message: "The downloaded file size does not match.")
                 }
