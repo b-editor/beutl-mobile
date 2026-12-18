@@ -272,7 +272,7 @@ struct AgentExportSheet: View {
                     saveMessage = String(localized: "Photos access is needed to save the video.")
                     return
                 }
-                try await PHPhotoLibrary.shared().performChanges {
+                try await PHPhotoLibrary.shared().performChanges { @Sendable in
                     let request = PHAssetCreationRequest.forAsset()
                     request.addResource(with: .video, fileURL: url, options: nil)
                 }
