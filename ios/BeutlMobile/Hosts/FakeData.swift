@@ -2,28 +2,26 @@ import Foundation
 
 /// Made-up desktops and a signed-in account, for screenshots and SwiftUI previews where Beutl Web is
 /// out of reach. Launch with `-BeutlFakeData <scenario>`: `approval`, `control-off`, `offline`,
-/// `connected` or `signed-out`. Add `-BeutlFakeOpen <project>[/<thread>]` to start on a project's agent screen
-/// (and on one of its threads), and `-BeutlFakeTab preview` or `-BeutlFakeTab fullscreen` to start on its preview,
-/// or on the preview in full screen. `-BeutlFakeHistoryDelay <ms>` makes each page of thread history arrive that late,
-/// as over the relay, and `-BeutlFakePageEvents <n>` holds each page to `n` events, as the desktop's size limit cuts
-/// pages of large tool calls inside a turn.
+/// `connected` or `signed-out`. Add `-BeutlFakeOpen <project>[/<thread>]` to start on a project's screen
+/// (and on one of its threads), `-BeutlFakeTab preview` or `-BeutlFakeTab fullscreen` to start with its preview
+/// expanded, or in full screen, and `-BeutlFakeStage mini` to start with the stage folded. `-BeutlFakeHistoryDelay <ms>`
+/// makes each page of thread history arrive that late, as over the relay, and `-BeutlFakePageEvents <n>` holds each
+/// page to `n` events, as the desktop's size limit cuts pages of large tool calls inside a turn.
 enum FakeData {
     static var scenario: String? { UserDefaults.standard.string(forKey: "BeutlFakeData") }
 
-    /// The project, and optionally the thread, to open at launch.
-    /// The tab to open the project on at launch, and whether the preview starts in full screen.
-    static var openTab: (mode: ProjectMode, fullScreen: Bool) {
+    /// Whether the project opens with its preview expanded, and in full screen, at launch.
+    static var openTab: (preview: Bool, fullScreen: Bool) {
         switch UserDefaults.standard.string(forKey: "BeutlFakeTab") {
-        case "preview": (.preview, false)
-        case "fullscreen": (.preview, true)
-        default: (.agent, false)
+        case "preview": (true, false)
+        case "fullscreen": (true, true)
+        default: (false, false)
         }
     }
 
-    /// The progress to hold the agent ⇄ preview transition at, for screenshots of it (`BeutlFakeProgress`).
-    static var frozenProgress: Double? {
-        guard scenario != nil, UserDefaults.standard.object(forKey: "BeutlFakeProgress") != nil else { return nil }
-        return min(1, max(0, UserDefaults.standard.double(forKey: "BeutlFakeProgress")))
+    /// Whether the stage starts folded into its bar (`BeutlFakeStage mini`), for screenshots.
+    static var startsWithMiniStage: Bool {
+        scenario != nil && UserDefaults.standard.string(forKey: "BeutlFakeStage") == "mini"
     }
 
     /// Disclosure rows to open at launch, such as `work/t/0,tool/t/call` (`BeutlFakeExpand`), for screenshots.
@@ -33,6 +31,7 @@ enum FakeData {
         return Set(value.split(separator: ",").map(String.init))
     }
 
+    /// The project, and optionally the thread, to open at launch.
     static var openRoute: (project: String, thread: String?)? {
         guard scenario != nil, let value = UserDefaults.standard.string(forKey: "BeutlFakeOpen"), !value.isEmpty
         else { return nil }

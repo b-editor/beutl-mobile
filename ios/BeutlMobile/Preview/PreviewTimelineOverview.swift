@@ -158,7 +158,7 @@ struct PreviewTimelineOverview: View {
     private func header(_ overview: RemoteTimelineOverview) -> some View {
         HStack(spacing: 6) {
             Text("Timeline")
-                .foregroundStyle(.primary)
+                .foregroundStyle(BeutlTheme.textPrimary)
                 .fontWeight(.semibold)
             if let note = PreviewModel.truncationNote(overview) {
                 Label(note, systemImage: "info.circle")
@@ -216,9 +216,12 @@ struct PreviewTimelineOverview: View {
             keepPlayheadInPlace(overview: overview, from: old, to: new)
         }
         .frame(maxHeight: .infinity)
-        // The same translucent surface as the agent screen's cards and code blocks, with no border.
-        .background(AgentPalette.surface, in: .rect(cornerRadius: 20, style: .continuous))
-        .clipShape(.rect(cornerRadius: 20, style: .continuous))
+        .background(BeutlTheme.surface, in: .rect(cornerRadius: BeutlTheme.Radius.large, style: .continuous))
+        .clipShape(.rect(cornerRadius: BeutlTheme.Radius.large, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: BeutlTheme.Radius.large, style: .continuous)
+                .strokeBorder(BeutlTheme.border)
+        }
         .task(id: overview.scene) { await followPlayhead(overview: overview) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Timeline")

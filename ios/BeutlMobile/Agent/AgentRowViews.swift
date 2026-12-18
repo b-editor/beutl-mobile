@@ -1,22 +1,17 @@
 import SwiftUI
 
-// The thread's feed follows the layout of T3 Code's mobile app (MIT, see THIRD_PARTY_NOTICES.md): a right-aligned user
-// bubble, the agent's text without one, each turn's work folded into "Worked for …" with one-line rows 1 pt apart, and
-// the reply after it. Colours are Beutl's.
+// The thread's feed: the user's message in a bubble at the trailing edge, the agent's text without one, each turn's
+// work folded into "Worked for …" over a log of its steps joined by a line, and the reply after it.
 
-/// Colour roles of the feed, in Beutl's DarkBorder palette.
+/// Colour roles of the feed, kept for the generative cards that name them.
 enum AgentPalette {
-    // The user's bubble and the approval / question cards use T3 Code mobile's dark surfaces (user-bubble, card-alt and
-    // its border), which are neutral, not brand colours.
-    // The user's bubble and the approval / question cards share the code block's surface: the system's quaternary
-    // fill, a light translucent layer over the blurred frame, with no border.
-    static let surface = AnyShapeStyle(.fill.quaternary)
+    static let surface = AnyShapeStyle(BeutlTheme.surfaceRaised)
     static let card = BeutlTheme.surface
-    static let border = BeutlTheme.strokeStrong
-    static let borderSubtle = BeutlTheme.stroke
+    static let border = BeutlTheme.border
+    static let borderSubtle = BeutlTheme.border
     static let muted = BeutlTheme.textSecondary
     static let subtle = BeutlTheme.textTertiary
-    static let danger = BeutlTheme.missing
+    static let danger = BeutlTheme.danger
 }
 
 /// One row of the conversation with the space the feed leaves under a row of its kind.
@@ -28,15 +23,15 @@ struct AgentRowView: View {
     var body: some View {
         switch row {
         case .user(let message):
-            UserMessageRow(message: message).padding(.bottom, 8)
+            UserMessageRow(message: message).padding(.bottom, 14)
         case .reply(let reply):
-            ReplyRow(reply: reply).padding(.bottom, reply.isFinal ? 20 : 4)
+            ReplyRow(reply: reply).padding(.bottom, reply.isFinal ? 26 : 8)
         case .work(let section):
-            WorkSectionRow(section: section, model: model, expanded: $expanded).padding(.bottom, 4)
+            WorkSectionRow(section: section, model: model, expanded: $expanded).padding(.bottom, 10)
         case .divider(let divider):
-            DividerRow(divider: divider).padding(.bottom, 12)
+            DividerRow(divider: divider).padding(.vertical, 10)
         case .surface(let card):
-            AgentSurfaceCardView(card: card, model: model).padding(.bottom, 12)
+            AgentSurfaceCardView(card: card, model: model).padding(.bottom, 14)
         }
     }
 }
@@ -47,58 +42,88 @@ private struct UserMessageRow: View {
     let message: AgentRow.AgentUserMessage
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        VStack(alignment: .trailing, spacing: 5) {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(message.attachments, id: \.self) { label in
-                    Label(label, systemImage: "doc")
-                        .font(.footnote)
-                        .foregroundStyle(AgentPalette.muted)
-                        .lineLimit(1)
+                if !message.attachments.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(message.attachments, id: \.self) { label in
+                            Label(label, systemImage: Self.symbol(label))
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(BeutlTheme.textSecondary)
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(.black.opacity(0.25), in: .rect(cornerRadius: 10, style: .continuous))
+                        }
+                    }
                 }
                 if !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     MarkdownView(message.text)
+                        .foregroundStyle(BeutlTheme.textPrimary)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(AgentPalette.surface, in: .rect(cornerRadius: 20, style: .continuous))
+            .padding(.horizontal, 15)
+            .padding(.vertical, 11)
+            .background(
+                BeutlTheme.surfaceHigh,
+                in: UnevenRoundedRectangle(
+                    topLeadingRadius: 20, bottomLeadingRadius: 20, bottomTrailingRadius: 6, topTrailingRadius: 20,
+                    style: .continuous))
             if let time = message.time {
                 MessageTime(time: time)
-                    .padding(.trailing, 2)
+                    .padding(.trailing, 4)
             }
         }
         // The bubble takes at most 85% of the width.
         .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in width * 0.85 }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
+
+    private static func symbol(_ label: String) -> String {
+        let lower = label.lowercased()
+        if lower.hasSuffix(".png") || lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") || lower.hasSuffix(".heic") {
+            return "photo"
+        }
+        if lower.hasSuffix(".mov") || lower.hasSuffix(".mp4") || lower.hasSuffix(".m4v") { return "film" }
+        if lower.contains("frame") { return "viewfinder" }
+        return "paperclip"
+    }
 }
 
 private struct ReplyRow: View {
     let reply: AgentRow.AgentReply
+    @State private var copied = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             MarkdownView(reply.text)
+                .foregroundStyle(BeutlTheme.textPrimary)
             if reply.isFinal {
-                HStack(spacing: 4) {
+                HStack(spacing: 2) {
                     Button {
                         UIPasteboard.general.string = reply.text
+                        copied = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            copied = false
+                        }
                     } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 13))
-                            .frame(width: 28, height: 28)
+                        Image(systemName: copied ? "checkmark" : "square.on.square")
+                            .font(.system(size: 13, weight: .medium))
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 30, height: 30)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(AgentPalette.muted)
-                    .accessibilityLabel("Copy response")
+                    .foregroundStyle(BeutlTheme.textSecondary)
+                    .accessibilityLabel(copied ? "Copied" : "Copy response")
                     if let time = reply.time {
                         MessageTime(time: time)
                     }
                 }
+                .padding(.leading, -6)
             }
         }
-        .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -109,15 +134,15 @@ private struct MessageTime: View {
 
     var body: some View {
         Text(time, format: .dateTime.hour().minute())
-            .font(.footnote.weight(.medium))
+            .font(.caption.weight(.medium))
             .monospacedDigit()
-            .foregroundStyle(AgentPalette.muted)
+            .foregroundStyle(BeutlTheme.textTertiary)
     }
 }
 
 // MARK: Work
 
-/// A turn's work: "Working for 12s" while it runs, then "Worked for 42s", folded, over a hairline.
+/// A turn's work: "Working for 12s" while it runs, then "Worked for 42s · 5 steps", folded over a log of its steps.
 private struct WorkSectionRow: View {
     let section: AgentRow.AgentWorkSection
     let model: AgentThreadModel
@@ -125,49 +150,87 @@ private struct WorkSectionRow: View {
 
     var body: some View {
         let open = section.isRunning || expanded.contains(section.id)
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 6) {
             if section.id.hasPrefix("loose/") {
-                entries
+                WorkLog(entries: section.entries, model: model, expanded: $expanded)
             } else {
                 Button {
                     toggle(section.id, in: $expanded)
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 10) {
+                        ZStack {
+                            Circle()
+                                .fill(section.isRunning ? BeutlTheme.working.opacity(0.16) : BeutlTheme.surfaceRaised)
+                            if section.isRunning {
+                                PulseDot(color: BeutlTheme.working, size: 7)
+                            } else {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(BeutlTheme.textSecondary)
+                            }
+                        }
+                        .frame(width: 26, height: 26)
+                        .accessibilityHidden(true)
                         WorkTime(section: section)
-                            .font(.subheadline.weight(.medium))
+                            .font(.subheadline.weight(.semibold))
                             .monospacedDigit()
-                            .foregroundStyle(AgentPalette.muted)
+                            .foregroundStyle(section.isRunning ? BeutlTheme.textPrimary : BeutlTheme.textSecondary)
+                            .modifier(Shimmer(isActive: section.isRunning))
+                        if !section.isRunning, stepCount > 0 {
+                            Text(stepCount == 1 ? String(localized: "1 step") : String(localized: "\(stepCount) steps"))
+                                .font(.subheadline)
+                                .foregroundStyle(BeutlTheme.textTertiary)
+                        }
                         Spacer(minLength: 0)
                         if !section.isRunning {
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(AgentPalette.subtle)
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(BeutlTheme.textTertiary)
                                 .rotationEffect(.degrees(open ? 90 : 0))
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 42)
+                    .padding(.vertical, 6)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .disabled(section.isRunning)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(AgentPalette.borderSubtle).frame(height: 1)
-                }
-                .padding(.bottom, 4)
                 if open {
-                    entries
-                        .transition(.opacity)
+                    WorkLog(entries: section.entries, model: model, expanded: $expanded)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
         }
     }
 
-    private var entries: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            ForEach(section.entries) { entry in
+    private var stepCount: Int {
+        section.entries.reduce(0) { count, entry in
+            switch entry {
+            case .tool, .reasoning: count + 1
+            case .toolGroup(let group): count + group.entries.count
+            default: count
+            }
+        }
+    }
+}
+
+/// A turn's steps, one under the other, their icons joined by a line.
+private struct WorkLog: View {
+    let entries: [AgentEntry]
+    let model: AgentThreadModel
+    @Binding var expanded: Set<String>
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(entries) { entry in
                 AgentEntryView(entry: entry, model: model, expanded: $expanded)
             }
+        }
+        .background(alignment: .leading) {
+            Rectangle()
+                .fill(BeutlTheme.stroke)
+                .frame(width: 1.5)
+                .padding(.leading, 12.25)
+                .padding(.vertical, 14)
         }
     }
 }
@@ -175,7 +238,7 @@ private struct WorkSectionRow: View {
 @MainActor
 private func toggle(_ id: String, in expanded: Binding<Set<String>>) {
     UISelectionFeedbackGenerator().selectionChanged()
-    withAnimation(.linear(duration: 0.18)) {
+    withAnimation(.snappy(duration: 0.24)) {
         if expanded.wrappedValue.contains(id) { expanded.wrappedValue.remove(id) } else { expanded.wrappedValue.insert(id) }
     }
 }
@@ -204,7 +267,9 @@ struct AgentEntryView: View {
     var body: some View {
         switch entry {
         case .message(let reply):
-            ReplyRow(reply: reply).padding(.vertical, 4)
+            ReplyRow(reply: reply)
+                .padding(.vertical, 6)
+                .padding(.leading, 36)
         case .reasoning(let thought):
             ReasoningRow(thought: thought, expanded: $expanded)
         case .tool(let call):
@@ -212,9 +277,14 @@ struct AgentEntryView: View {
         case .toolGroup(let group):
             ToolGroupRow(group: group, model: model, expanded: $expanded)
         case .plan(let plan):
-            PlanCard(plan: plan).padding(.vertical, 8)
+            PlanCard(plan: plan)
+                .padding(.vertical, 8)
+                .padding(.leading, 36)
         case .resolution(let resolution):
-            WorkRow(symbol: resolution.isPositive ? "checkmark.circle" : "xmark.circle") {
+            WorkRow(
+                symbol: resolution.isPositive ? "checkmark" : "xmark",
+                tint: resolution.isPositive ? BeutlTheme.online : BeutlTheme.danger
+            ) {
                 Text(resolution.text)
             }
         case .notice(let notice):
@@ -225,13 +295,16 @@ struct AgentEntryView: View {
     }
 }
 
-/// A one-line work row: a 24 pt icon slot, the label, and a chevron when it opens.
+/// A one-line step: its icon in a disc on the log's line, the label, and a chevron when it opens.
 private struct WorkRow<Label: View, Detail: View>: View {
     let symbol: String
+    var tint: Color = BeutlTheme.textSecondary
     var id: String?
     var expanded: Binding<Set<String>>?
     var isRunning = false
     var isFailed = false
+    /// Opens its detail in the log itself, without a box, as a group's calls do.
+    var opensInline = false
     @ViewBuilder var label: Label
     @ViewBuilder var detail: Detail
 
@@ -243,48 +316,57 @@ private struct WorkRow<Label: View, Detail: View>: View {
             Button {
                 if let id, let expanded, canExpand { toggle(id, in: expanded) }
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: symbol)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(isFailed ? AgentPalette.danger.opacity(0.4) : AgentPalette.subtle)
-                        .frame(width: 24, height: 24)
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle().fill(BeutlTheme.background)
+                        Circle().fill(isFailed ? BeutlTheme.danger.opacity(0.16) : BeutlTheme.surfaceRaised)
+                        Image(systemName: isFailed ? "exclamationmark" : symbol)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(isFailed ? BeutlTheme.danger : isRunning ? BeutlTheme.working : tint)
+                    }
+                    .frame(width: 26, height: 26)
+                    .accessibilityHidden(true)
                     label
                         .font(.subheadline)
-                        .foregroundStyle(AgentPalette.muted)
+                        .foregroundStyle(BeutlTheme.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .modifier(Shimmer(isActive: isRunning))
                     Spacer(minLength: 0)
-                    if isFailed {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(AgentPalette.danger)
-                            .frame(width: 16, height: 16)
-                    }
                     if canExpand {
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(AgentPalette.subtle)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(BeutlTheme.textTertiary)
                             .rotationEffect(.degrees(isOpen ? 180 : 0))
                             .frame(width: 16, height: 16)
                     }
                 }
-                .padding(.horizontal, 2)
-                .frame(minHeight: 28)
+                .padding(.vertical, 3)
+                .padding(.trailing, 4)
+                .frame(minHeight: 34)
                 .contentShape(.rect)
             }
             .buttonStyle(WorkRowButtonStyle())
             .disabled(!canExpand)
-            if isOpen {
+            if isOpen, opensInline {
+                detail
+                    .transition(.opacity)
+            } else if isOpen {
                 ScrollView {
                     detail
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, 30)
-                        .padding(.top, 2)
-                        .padding(.bottom, 4)
+                        .padding(12)
                 }
-                .frame(maxHeight: 240)
+                .frame(maxHeight: 260)
                 .fixedSize(horizontal: false, vertical: true)
+                .background(BeutlTheme.surface, in: .rect(cornerRadius: BeutlTheme.Radius.medium, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: BeutlTheme.Radius.medium, style: .continuous)
+                        .strokeBorder(BeutlTheme.border)
+                }
+                .padding(.leading, 36)
+                .padding(.top, 2)
+                .padding(.bottom, 6)
                 .transition(.opacity)
             }
         }
@@ -292,16 +374,17 @@ private struct WorkRow<Label: View, Detail: View>: View {
 }
 
 extension WorkRow where Detail == EmptyView {
-    init(symbol: String, isFailed: Bool = false, @ViewBuilder label: () -> Label) {
-        self.init(symbol: symbol, isFailed: isFailed, label: label, detail: { EmptyView() })
+    init(symbol: String, tint: Color = BeutlTheme.textSecondary, isFailed: Bool = false,
+         @ViewBuilder label: () -> Label) {
+        self.init(symbol: symbol, tint: tint, isFailed: isFailed, label: label, detail: { EmptyView() })
     }
 }
 
 private struct WorkRowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear),
-                        in: .rect(cornerRadius: 6, style: .continuous))
+            .background(configuration.isPressed ? BeutlTheme.surfaceRaised : .clear,
+                        in: .rect(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -319,7 +402,7 @@ private struct ReasoningRow: View {
         } detail: {
             Text(thought.text)
                 .font(.subheadline)
-                .foregroundStyle(AgentPalette.muted)
+                .foregroundStyle(BeutlTheme.textSecondary)
                 .textSelection(.enabled)
         }
     }
@@ -335,7 +418,8 @@ private struct ToolCallRow: View {
     @State private var loadFailed = false
 
     var body: some View {
-        WorkRow(symbol: symbol, id: call.id, expanded: $expanded, isRunning: call.isInProgress, isFailed: call.isFailed) {
+        WorkRow(symbol: call.symbol, id: call.id, expanded: $expanded, isRunning: call.isInProgress,
+                isFailed: call.isFailed) {
             label
         } detail: {
             detail
@@ -344,18 +428,11 @@ private struct ToolCallRow: View {
     }
 
     private var label: Text {
-        let name = Text(call.isInProgress ? call.heading : call.name).foregroundStyle(BeutlTheme.textPrimary)
+        let name = Text(call.isInProgress ? call.heading : call.name)
+            .foregroundStyle(BeutlTheme.textPrimary)
+            .fontWeight(.medium)
         guard let summary = call.activitySummary else { return name }
-        return Text("\(name)  \(summary)")
-    }
-
-    private var symbol: String {
-        if call.isBackgroundWork { return "person.2" }
-        if call.isCommand { return "terminal" }
-        if call.isInspection { return "magnifyingglass" }
-        if call.hasImageOutput { return "photo" }
-        if ["Edit", "Write", "File change"].contains(call.name) { return "square.and.pencil" }
-        return "wrench"
+        return Text("\(name)  \(Text(summary).foregroundStyle(BeutlTheme.textTertiary))")
     }
 
     @ViewBuilder
@@ -368,36 +445,47 @@ private struct ToolCallRow: View {
             return value
         }
         let output = texts.isEmpty ? call.output : texts.joined(separator: "\n")
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
             if let input, !input.isEmpty {
-                Text(input)
-                    .font(.caption.monospaced())
-                    .lineSpacing(3)
-                    .foregroundStyle(BeutlTheme.textPrimary)
-                    .textSelection(.enabled)
-            }
-            if call.isCut, whole == nil, !loadFailed {
-                Text("Loading output…").font(.caption).foregroundStyle(AgentPalette.muted)
-            } else if !images.isEmpty || output?.isEmpty == false {
-                ForEach(Array(images.enumerated()), id: \.offset) { _, part in
-                    imageOutput(part)
-                }
-                if let output, !output.isEmpty {
-                    Text(output)
+                VStack(alignment: .leading, spacing: 4) {
+                    Eyebrow(text: String(localized: "Input"), tint: BeutlTheme.textTertiary)
+                    Text(input)
                         .font(.caption.monospaced())
                         .lineSpacing(3)
-                        .foregroundStyle(AgentPalette.muted)
+                        .foregroundStyle(BeutlTheme.textPrimary)
                         .textSelection(.enabled)
+                }
+            }
+            if call.isCut, whole == nil, !loadFailed {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("Loading output…")
+                }
+                .font(.caption)
+                .foregroundStyle(BeutlTheme.textSecondary)
+            } else if !images.isEmpty || output?.isEmpty == false {
+                VStack(alignment: .leading, spacing: 6) {
+                    Eyebrow(text: String(localized: "Output"), tint: BeutlTheme.textTertiary)
+                    ForEach(Array(images.enumerated()), id: \.offset) { _, part in
+                        imageOutput(part)
+                    }
+                    if let output, !output.isEmpty {
+                        Text(output)
+                            .font(.caption.monospaced())
+                            .lineSpacing(3)
+                            .foregroundStyle(BeutlTheme.textSecondary)
+                            .textSelection(.enabled)
+                    }
                 }
             } else if !call.isInProgress {
                 Text(loadFailed ? "Output is no longer available." : "No output.")
                     .font(.caption)
-                    .foregroundStyle(AgentPalette.muted)
+                    .foregroundStyle(BeutlTheme.textSecondary)
             }
             if whole?.isComplete == false {
                 Text("Too large to send whole; parts are shortened.")
                     .font(.caption)
-                    .foregroundStyle(AgentPalette.subtle)
+                    .foregroundStyle(BeutlTheme.textTertiary)
             }
         }
         // Runs again when a call that is open becomes cut, as when it completes with a long output, and when a
@@ -423,13 +511,17 @@ private struct ToolCallRow: View {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFit()
-                .frame(maxWidth: 320, maxHeight: 160, alignment: .leading)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(maxWidth: 320, maxHeight: 180, alignment: .leading)
+                .clipShape(.rect(cornerRadius: BeutlTheme.Radius.small, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: BeutlTheme.Radius.small, style: .continuous)
+                        .strokeBorder(BeutlTheme.border)
+                }
                 .accessibilityLabel("Tool output image")
         } else {
             Text("Image preview unavailable.")
                 .font(.caption)
-                .foregroundStyle(AgentPalette.muted)
+                .foregroundStyle(BeutlTheme.textSecondary)
         }
     }
 }
@@ -451,46 +543,59 @@ private struct ToolGroupRow: View {
     @Binding var expanded: Set<String>
 
     var body: some View {
-        WorkRow(symbol: "wrench", id: group.id, expanded: $expanded, isFailed: group.hasFailure) {
+        WorkRow(
+            symbol: "square.stack.3d.up", id: group.id, expanded: $expanded, isFailed: group.hasFailure,
+            opensInline: true
+        ) {
             Text(group.label)
         } detail: {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 ForEach(group.entries) { entry in
                     AgentEntryView(entry: entry, model: model, expanded: $expanded)
                 }
             }
-            .padding(.leading, -30)
         }
         .accessibilityHint("Shows \(group.tools.count) tool calls")
     }
 }
 
-/// The agent's plan: a card with its title and progress, the explanation and the steps.
+/// The agent's plan: its title and progress, the explanation and the steps.
 private struct PlanCard: View {
     let plan: AgentPlan
 
+    private var done: Int { plan.steps.count { $0.status == .completed } }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Plan").font(.body.weight(.bold))
+            HStack(alignment: .firstTextBaseline) {
+                Label("Plan", systemImage: "list.bullet.clipboard")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(BeutlTheme.textPrimary)
                 Spacer()
-                Text(plan.progress)
-                    .font(.footnote.weight(.medium))
+                Text("\(done) of \(plan.steps.count)")
+                    .font(.caption.weight(.semibold))
                     .monospacedDigit()
-                    .foregroundStyle(AgentPalette.muted)
+                    .foregroundStyle(BeutlTheme.textSecondary)
             }
+            ProgressView(value: Double(done), total: Double(max(plan.steps.count, 1)))
+                .tint(BeutlTheme.online)
+                .scaleEffect(y: 0.8)
             if let explanation = plan.explanation, !explanation.isEmpty {
-                Text(explanation).font(.subheadline).foregroundStyle(AgentPalette.muted)
+                Text(explanation)
+                    .font(.footnote)
+                    .foregroundStyle(BeutlTheme.textSecondary)
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(plan.steps.enumerated()), id: \.offset) { _, step in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Image(systemName: Self.symbol(step.status))
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Self.color(step.status))
+                            .symbolEffect(.rotate, options: .repeating, isActive: step.status == .inProgress)
                         Text(step.text)
                             .font(.subheadline)
-                            .foregroundStyle(step.status == .pending ? AgentPalette.muted : BeutlTheme.textPrimary)
+                            .foregroundStyle(step.status == .pending ? BeutlTheme.textSecondary : BeutlTheme.textPrimary)
+                            .strikethrough(step.status == .completed, color: BeutlTheme.textTertiary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .accessibilityElement(children: .combine)
@@ -498,15 +603,15 @@ private struct PlanCard: View {
                 }
             }
         }
-        .padding(16)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AgentPalette.surface, in: .rect(cornerRadius: 20, style: .continuous))
+        .beutlCard(radius: BeutlTheme.Radius.large - 2)
     }
 
     static func symbol(_ status: AgentPlan.Step.Status) -> String {
         switch status {
         case .completed: "checkmark.circle.fill"
-        case .inProgress: "circle.dashed"
+        case .inProgress: "circle.dotted"
         case .pending: "circle"
         }
     }
@@ -514,8 +619,8 @@ private struct PlanCard: View {
     static func color(_ status: AgentPlan.Step.Status) -> Color {
         switch status {
         case .completed: BeutlTheme.online
-        case .inProgress: BeutlTheme.accent
-        case .pending: AgentPalette.subtle
+        case .inProgress: BeutlTheme.working
+        case .pending: BeutlTheme.textTertiary
         }
     }
 
@@ -528,32 +633,35 @@ private struct PlanCard: View {
     }
 }
 
-/// A failed turn as an error row (the error under it), a stop or a warning as a plain row.
+/// A failed turn as an error box (the error under it), a stop or a warning as a plain step.
 private struct NoticeRow: View {
     let notice: AgentNotice
 
     var body: some View {
         if notice.kind == .failed {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.circle")
-                        .font(.system(size: 14, weight: .medium))
-                        .frame(width: 24, height: 24)
-                    Text(notice.text).font(.subheadline.weight(.medium))
-                }
-                .foregroundStyle(AgentPalette.danger)
+            VStack(alignment: .leading, spacing: 4) {
+                Label(notice.text, systemImage: "exclamationmark.octagon.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(BeutlTheme.danger)
                 if let detail = notice.detail, !detail.isEmpty {
                     Text(detail)
-                        .font(.subheadline)
+                        .font(.footnote)
                         .foregroundStyle(BeutlTheme.textPrimary)
                         .textSelection(.enabled)
-                        .padding(.leading, 28)
                 }
             }
-            .padding(.horizontal, 2)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .beutlCard(
+                radius: BeutlTheme.Radius.medium, fill: BeutlTheme.danger.opacity(0.1),
+                stroke: BeutlTheme.danger.opacity(0.3))
+            .padding(.leading, 36)
             .padding(.vertical, 4)
         } else {
-            WorkRow(symbol: notice.kind == .info ? "stop.circle" : "exclamationmark.triangle") {
+            WorkRow(
+                symbol: notice.kind == .info ? "stop.fill" : "exclamationmark.triangle.fill",
+                tint: notice.kind == .info ? BeutlTheme.textSecondary : BeutlTheme.attention
+            ) {
                 Text(notice.text)
             }
         }
@@ -573,7 +681,7 @@ private struct HistoryRow: View {
             } detail: {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(history.changes.enumerated()), id: \.offset) { _, change in
-                        Text(change).font(.subheadline).foregroundStyle(AgentPalette.muted)
+                        Text(change).font(.footnote).foregroundStyle(BeutlTheme.textSecondary)
                     }
                 }
             }
@@ -588,20 +696,21 @@ private struct DividerRow: View {
     var body: some View {
         HStack(spacing: 12) {
             line
-            HStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 12, weight: .medium))
-                Text(divider.text).font(.footnote.weight(.medium))
-            }
-            .foregroundStyle(AgentPalette.muted)
-            .layoutPriority(1)
+            Label(divider.text, systemImage: symbol)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(BeutlTheme.textSecondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(BeutlTheme.surface, in: .capsule)
+                .overlay { Capsule().strokeBorder(BeutlTheme.border) }
+                .layoutPriority(1)
             line
         }
-        .padding(4)
         .accessibilityElement(children: .combine)
     }
 
     private var line: some View {
-        Rectangle().fill(AgentPalette.border).frame(minWidth: 16, maxHeight: 1)
+        Rectangle().fill(BeutlTheme.stroke).frame(minWidth: 16, maxHeight: 1)
     }
 
     private var symbol: String {
@@ -613,62 +722,29 @@ private struct DividerRow: View {
     }
 }
 
-/// What the agent does now, at the end of the feed: a "Thinking" row that shimmers.
+/// What the agent does now, at the end of the feed: a "Thinking" line that shimmers.
 struct LiveStatusRow: View {
     let activity: AgentActivity
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            HStack(spacing: 6) {
-                Image(systemName: activity.symbol)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(AgentPalette.subtle)
-                    .opacity(0.7)
-                    .frame(width: 24, height: 24)
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle().fill(BeutlTheme.working.opacity(0.14))
+                    Image(systemName: activity.symbol)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(BeutlTheme.working)
+                        .symbolEffect(.pulse, options: .repeating)
+                }
+                .frame(width: 26, height: 26)
                 Text(activity.label(now: context.date))
-                    .font(.subheadline)
-                    .foregroundStyle(AgentPalette.muted)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(BeutlTheme.textSecondary)
                     .lineLimit(1)
                     .modifier(Shimmer(isActive: true))
             }
-            .padding(.horizontal, 2)
-            .frame(minHeight: 32)
+            .frame(minHeight: 34)
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// A highlight that sweeps across text while something runs. Off with Reduce Motion.
-struct Shimmer: ViewModifier {
-    let isActive: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        if isActive, !reduceMotion {
-            content.overlay {
-                TimelineView(.animation) { context in
-                    GeometryReader { geometry in
-                        let cycle = 2.4, sweep = 1.2
-                        let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: cycle)
-                        let progress = min(phase / sweep, 1)
-                        let band: CGFloat = 64
-                        let x = -band + (geometry.size.width + band * 2) * progress
-                        content
-                            .foregroundStyle(BeutlTheme.textPrimary)
-                            .mask(alignment: .leading) {
-                                LinearGradient(
-                                    colors: [.clear, .white.opacity(0.6), .white, .white.opacity(0.6), .clear],
-                                    startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: band)
-                                    .offset(x: x)
-                            }
-                    }
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-        } else {
-            content
-        }
     }
 }

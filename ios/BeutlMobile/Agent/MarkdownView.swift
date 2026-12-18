@@ -297,7 +297,7 @@ struct MarkdownView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading) {
+        VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 view(for: block)
             }
@@ -342,7 +342,7 @@ struct MarkdownView: View {
                 .foregroundStyle(BeutlTheme.textSecondary)
                 .padding(.leading)
                 .overlay(alignment: .leading) {
-                    Rectangle().fill(BeutlTheme.strokeStrong).frame(width: 3)
+                    Capsule().fill(BeutlTheme.accent.opacity(0.6)).frame(width: 3)
                 }
         case .code(_, let text):
             ScrollView(.horizontal, showsIndicators: false) {
@@ -352,7 +352,11 @@ struct MarkdownView: View {
                     .padding()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.fill.quaternary, in: .rect(cornerRadius: 10, style: .continuous))
+            .background(BeutlTheme.surface, in: .rect(cornerRadius: 12, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(BeutlTheme.border)
+            }
         case .table(let header, let alignments, let rows):
             MarkdownTableView(header: header, alignments: alignments, rows: rows)
         case .rule:

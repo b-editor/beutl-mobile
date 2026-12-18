@@ -10,28 +10,48 @@ struct MaterialAttachmentChip: View {
     let onRemove: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: material.isImage ? "photo" : "film")
-                .foregroundStyle(BeutlTheme.accent)
-            Text(material.name)
-                .font(.footnote.weight(.medium))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            if isUploading {
-                ProgressView().controlSize(.mini)
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(BeutlTheme.accent.opacity(0.16))
+                if isUploading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: material.isImage ? "photo.fill" : "film.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(BeutlTheme.accentBright)
+                }
             }
+            .frame(width: 36, height: 36)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(material.name)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(BeutlTheme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(isUploading
+                     ? String(localized: "Adding to the project…")
+                     : material.isImage ? String(localized: "Photo in the project") : String(localized: "Video in the project"))
+                    .font(.caption)
+                    .foregroundStyle(BeutlTheme.textSecondary)
+            }
+            .frame(maxWidth: 180, alignment: .leading)
             Button(action: onRemove) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .frame(width: 22, height: 22)
-                    .contentShape(.rect)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(BeutlTheme.textSecondary)
+                    .frame(width: 26, height: 26)
+                    .background(BeutlTheme.surfaceHigh, in: .circle)
+                    .contentShape(.circle)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Remove attachment")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .glassEffect(.regular, in: .capsule)
+        .padding(.leading, 8)
+        .padding(.trailing, 8)
+        .frame(height: 52)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 

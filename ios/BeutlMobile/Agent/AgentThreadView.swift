@@ -1,9 +1,8 @@
 import SwiftUI
 import PhotosUI
 
-/// A thread's conversation with the desktop's agent, live, laid out as T3 Code's mobile app lays out a thread (MIT, see
-/// THIRD_PARTY_NOTICES.md): the feed, then at the bottom a waiting approval over the composer, or a waiting question in
-/// the composer's place.
+/// A thread's conversation with the desktop's agent, live: the feed, then at the bottom a waiting approval over the
+/// composer, or a waiting question in the composer's place.
 struct AgentThreadView: View {
     @Bindable var model: AgentThreadModel
     /// The model the thread runs on, from the project's threads, for the composer's model control.
@@ -12,6 +11,8 @@ struct AgentThreadView: View {
     var threadProviderId: String?
     /// The desktop is offline: this is a saved conversation, shown without the composer or request actions.
     var isReadOnly = false
+    /// Freezes the preview's frame to mark an area of it for the message; nil while there is no picture to mark.
+    var onMarkFrame: (() -> Void)?
     /// Disclosure rows the user opened (finished turns, thoughts, tool calls, groups).
     @State private var expanded: Set<String> = FakeData.expandedRows
     /// Where the transcript is scrolled, so it can be put back on its end.
@@ -21,7 +22,7 @@ struct AgentThreadView: View {
     @State private var pickerItem: PhotosPickerItem?
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    private var maxWidth: CGFloat { sizeClass == .regular ? 960 : .infinity }
+    private var maxWidth: CGFloat { sizeClass == .regular ? 820 : .infinity }
 
     var body: some View {
         content
@@ -35,7 +36,7 @@ struct AgentThreadView: View {
                         LinearGradient(
                             stops: [
                                 .init(color: BeutlTheme.background.opacity(0), location: 0),
-                                .init(color: BeutlTheme.background.opacity(0.85), location: 0.25),
+                                .init(color: BeutlTheme.background.opacity(0.9), location: 0.3),
                                 .init(color: BeutlTheme.background, location: 1),
                             ],
                             startPoint: .top, endPoint: .bottom)
@@ -67,15 +68,14 @@ struct AgentThreadView: View {
             ProgressView()
                 .controlSize(.large)
         case .failed(let message) where model.transcript.turns.isEmpty:
-            ContentUnavailableView {
-                Label("Can't Load the Thread", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(message)
-            } actions: {
+            EmptyStateView(
+                symbol: "exclamationmark.triangle", title: String(localized: "Can't Load the Thread"),
+                message: message, tint: BeutlTheme.attention
+            ) {
                 Button("Try Again") {
                     Task { await model.retry() }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.beutl())
             }
         default:
             feed
@@ -90,15 +90,13 @@ struct AgentThreadView: View {
                         Task { await model.loadEarlier() }
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 16)
                 }
                 if model.timeline.rows.isEmpty, model.loadState == .loaded {
-                    ContentUnavailableView(
-                        "No conversation yet", systemImage: "bubble.left.and.text.bubble.right",
-                        description: Text("Ask the agent to edit this project."))
-                        .frame(maxWidth: 320)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 80)
+                    EmptyStateView(
+                        symbol: "bubble.left.and.text.bubble.right", title: String(localized: "No conversation yet"),
+                        message: String(localized: "Ask the agent to edit this project."))
+                        .padding(.top, 40)
                 }
                 ForEach(model.timeline.rows) { row in
                     AgentRowView(row: row, model: model, expanded: $expanded)
@@ -108,8 +106,8 @@ struct AgentThreadView: View {
                 }
             }
             .frame(maxWidth: maxWidth)
-            .padding(.horizontal, sizeClass == .regular ? 20 : 16)
-            .padding(.top, 12)
+            .padding(.horizontal, sizeClass == .regular ? 24 : 18)
+            .padding(.top, 14)
             .padding(.bottom, 12)
             .frame(maxWidth: .infinity)
         }
@@ -133,36 +131,34 @@ struct AgentThreadView: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .scrollEdgeEffectStyle(.soft, for: .top)
     }
 
     @ViewBuilder
     private var bottom: some View {
         let question = model.pendingQuestion
         let permissions = model.pendingPermissions
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             if !isReadOnly, let permission = permissions.first {
                 ApprovalCard(model: model, request: permission, waiting: permissions.count)
                     .id(permission.requestId)
-                    .padding(.horizontal, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if let error = model.liveError {
-                StatusCapsule(text: error, symbol: "exclamationmark.triangle",
+                StatusCapsule(text: error, symbol: "exclamationmark.triangle.fill", tint: BeutlTheme.attention,
                               retry: model.canRetryCatchUp ? { model.retryCatchUp() } : nil)
             }
             if let error = model.actionError {
-                StatusCapsule(text: error, symbol: "exclamationmark.circle", tint: BeutlTheme.missing,
+                StatusCapsule(text: error, symbol: "exclamationmark.circle.fill", tint: BeutlTheme.danger,
                               dismiss: { model.actionError = nil })
             }
             if isReadOnly {
                 StatusCapsule(
                     text: String(localized: "Desktop is offline. Showing a saved copy of this conversation."),
-                    symbol: "moon.zzz")
-                    .padding(.horizontal, 16)
+                    symbol: "moon.zzz.fill")
             } else if let question {
                 QuestionCard(model: model, request: question)
                     .id(question.requestId)
-                    .padding(.horizontal, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
                 if model.queuedMessages > 0 {
@@ -172,41 +168,70 @@ struct AgentThreadView: View {
                             : String(localized: "\(model.queuedMessages) messages queued. They start when this turn ends."),
                         symbol: "text.line.last.and.arrowtriangle.forward")
                 }
-                if let frame = model.frame {
-                    FrameAttachmentChip(frame: frame) { model.frame = nil }
-                        .padding(.horizontal, 12)
-                }
-                if let material = model.material {
-                    MaterialAttachmentChip(material: material, isUploading: model.isUploadingMaterial) {
-                        model.material = nil
-                    }
-                    .padding(.horizontal, 12)
-                } else if model.isUploadingMaterial {
-                    StatusCapsule(text: String(localized: "Sending photo or video…"), symbol: "arrow.up.circle")
-                        .padding(.horizontal, 16)
-                }
+                AttachmentTray(
+                    frame: model.frame, material: model.material, isUploading: model.isUploadingMaterial,
+                    onRemoveFrame: { model.frame = nil }, onRemoveMaterial: { model.material = nil })
                 AgentComposer(
                     text: $model.draft,
                     placeholder: permissions.isEmpty
-                        ? String(localized: "Ask anything") : String(localized: "Send feedback to decline this request"),
+                        ? String(localized: "Ask the agent…")
+                        : String(localized: "Send feedback to decline this request"),
                     isRunning: model.isRunning, isSending: model.isSending || model.isStopping,
                     canSend: !model.isUploadingMaterial,
                     onSend: { Task { await model.send() } }, onStop: { Task { await model.stop() } },
-                    onPickMedia: { showMediaPicker = true }
+                    onPickMedia: { showMediaPicker = true }, onMarkFrame: onMarkFrame
                 ) { form in
                     if let modelName = model.timeline.model ?? threadModelName {
                         ThreadModelMenu(
                             providerId: threadProviderId, modelName: modelName, effort: model.timeline.effort, form: form)
                     }
                 }
-                .padding(.horizontal, 12)
             }
         }
+        .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 6)
-        .animation(.easeOut(duration: 0.22), value: permissions.first?.requestId)
-        .animation(.easeOut(duration: 0.22), value: question?.requestId)
-        .animation(.easeOut(duration: 0.22), value: model.actionError)
+        .animation(BeutlTheme.appear, value: permissions.first?.requestId)
+        .animation(BeutlTheme.appear, value: question?.requestId)
+        .animation(BeutlTheme.appear, value: model.actionError)
+        .animation(BeutlTheme.appear, value: model.frame?.jpeg.count)
+    }
+}
+
+/// The frame and the photo or video a message will carry, over the composer, each removable.
+struct AttachmentTray: View {
+    let frame: RemoteFrameAttachment?
+    let material: RemoteMaterial?
+    let isUploading: Bool
+    let onRemoveFrame: () -> Void
+    let onRemoveMaterial: () -> Void
+
+    var body: some View {
+        if frame != nil || material != nil || isUploading {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if let frame {
+                        FrameAttachmentChip(frame: frame, dismiss: onRemoveFrame)
+                    }
+                    if let material {
+                        MaterialAttachmentChip(material: material, isUploading: isUploading, onRemove: onRemoveMaterial)
+                    } else if isUploading {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Sending photo or video…")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(BeutlTheme.textSecondary)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: 52)
+                        .glassEffect(.regular, in: .rect(cornerRadius: 16, style: .continuous))
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+            .scrollClipDisabled()
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
     }
 }
 
@@ -221,131 +246,28 @@ private struct LoadEarlierButton: View {
                 if isLoading {
                     ProgressView().controlSize(.mini)
                 } else {
-                    Image(systemName: "chevron.up").font(.system(size: 12, weight: .semibold))
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 11, weight: .bold))
                 }
                 Text(isLoading ? "Loading earlier activity…" : "Load earlier activity")
             }
-            .font(.footnote.weight(.medium))
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(BeutlTheme.textSecondary)
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+            .glassEffect(.regular.interactive(), in: .capsule)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.plain)
         .disabled(isLoading)
         // Reaching the top loads by itself too.
         .onAppear(perform: action)
     }
 }
 
-/// A glass capsule above the composer that says something about the thread.
-struct StatusCapsule: View {
-    let text: String
-    var symbol = "desktopcomputer"
-    /// The symbol's colour; the text's own when nil.
-    var tint: Color?
-    /// Shown as "Try Again" after the text, when what failed can be started again.
-    var retry: (() -> Void)?
-    /// Shown as a close button after the text, for a message the user puts away.
-    var dismiss: (() -> Void)?
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol)
-                .foregroundStyle(tint ?? AgentPalette.muted)
-                .accessibilityHidden(true)
-            Text(text)
-                .fixedSize(horizontal: false, vertical: true)
-            if let retry {
-                Button("Try Again", action: retry)
-                    .foregroundStyle(BeutlTheme.textPrimary)
-            }
-            if let dismiss {
-                Button(action: dismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: 28, height: 28)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss")
-            }
-        }
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(AgentPalette.muted)
-        .padding(.leading, 16)
-        .padding(.trailing, dismiss == nil ? 16 : 8)
-        .padding(.vertical, 6)
-        .frame(minHeight: 44)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
-        .padding(.horizontal, 16)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 // MARK: Cards
 
-/// The shell both request cards share.
-private struct RequestCard<Content: View>: View {
-    let eyebrow: LocalizedStringKey
-    var trailing: String?
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(eyebrow)
-                    .font(.caption.weight(.bold))
-                    .tracking(1.1)
-                    .textCase(.uppercase)
-                    .foregroundStyle(AgentPalette.muted)
-                Spacer()
-                if let trailing {
-                    Text(trailing)
-                        .font(.caption.weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(AgentPalette.muted)
-                }
-            }
-            content
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AgentPalette.surface, in: .rect(cornerRadius: 20, style: .continuous))
-    }
-}
-
-/// A full-width pill button, as the cards use.
-struct PillButtonStyle: ButtonStyle {
-    enum Kind { case primary, secondary, danger }
-    let kind: Kind
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.body.weight(.medium))
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 24)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(background, in: .capsule)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
-    }
-
-    private var foreground: Color {
-        switch kind {
-        case .primary: .white
-        case .secondary: BeutlTheme.textPrimary
-        case .danger: BeutlTheme.missing
-        }
-    }
-
-    private var background: Color {
-        switch kind {
-        case .primary: BeutlTheme.accent
-        case .secondary: Color.white.opacity(0.1)
-        case .danger: BeutlTheme.missing.opacity(0.15)
-        }
-    }
-}
-
-/// A permission the turn waits on, over the composer: what wants to run and the decisions, one button each, as T3
-/// Code's mobile approval prompt lays them out. The buttons hold still while an answer is on its way.
+/// A permission the turn waits on, over the composer: what wants to run, then the decisions. The leading one, allowing
+/// it once, takes a row of its own; the rest share the next. The buttons hold still while an answer is on its way.
 struct ApprovalCard: View {
     let model: AgentThreadModel
     let request: AgentPermissionRequest
@@ -353,40 +275,79 @@ struct ApprovalCard: View {
     @State private var chosen: String?
 
     var body: some View {
-        RequestCard(eyebrow: "Approval needed", trailing: waiting > 1 ? "1 / \(waiting)" : nil) {
-            Text(request.question)
-                .font(.title3.weight(.bold))
-                .fixedSize(horizontal: false, vertical: true)
-            if let description = request.description, !description.isEmpty {
-                ScrollView {
-                    Text(description)
-                        .font(.subheadline)
-                        .foregroundStyle(AgentPalette.muted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Eyebrow(text: String(localized: "Approval needed"), symbol: "hand.raised.fill", tint: BeutlTheme.attention)
+                Spacer()
+                if waiting > 1 {
+                    Text("1 of \(waiting)")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(BeutlTheme.textSecondary)
                 }
-                .frame(maxHeight: 160)
-                .fixedSize(horizontal: false, vertical: true)
             }
-            VStack(spacing: 8) {
-                ForEach(request.choices, id: \.decision) { choice in
-                    Button {
-                        chosen = choice.decision
-                        Task {
-                            await model.resolvePermission(request, decision: choice.decision)
-                            chosen = nil
-                        }
-                    } label: {
-                        ZStack {
-                            Text(Self.label(choice)).opacity(chosen == choice.decision ? 0 : 1)
-                            if chosen == choice.decision { ProgressView().controlSize(.small) }
-                        }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(request.question)
+                    .font(.headline)
+                    .foregroundStyle(BeutlTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let description = request.description, !description.isEmpty {
+                    ScrollView {
+                        Text(description)
+                            .font(.subheadline)
+                            .foregroundStyle(BeutlTheme.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
                     }
-                    .buttonStyle(PillButtonStyle(kind: Self.kind(choice.decision)))
+                    .frame(maxHeight: 96)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .disabled(model.respondingRequestId != nil)
+            choices
+                .disabled(model.respondingRequestId != nil)
         }
+        .padding(16)
+        .beutlCard(
+            radius: BeutlTheme.Radius.large,
+            fill: LinearGradient(
+                colors: [BeutlTheme.attention.opacity(0.12), BeutlTheme.surface],
+                startPoint: .topLeading, endPoint: .bottom),
+            stroke: BeutlTheme.attention.opacity(0.35))
+        .shadow(color: .black.opacity(0.35), radius: 20, y: 8)
+    }
+
+    @ViewBuilder
+    private var choices: some View {
+        let primary = request.choices.first { Self.role($0.decision) == .primary }
+        let others = request.choices.filter { $0.decision != primary?.decision }
+        VStack(spacing: 8) {
+            if let primary {
+                button(primary, size: .regular)
+            }
+            if !others.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    EqualWidthRow(spacing: 8) {
+                        ForEach(others, id: \.decision) { button($0, size: .medium) }
+                    }
+                    VStack(spacing: 8) {
+                        ForEach(others, id: \.decision) { button($0, size: .medium) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func button(_ choice: AgentPermissionRequest.Choice, size: BeutlButtonStyle.Size) -> some View {
+        Button {
+            chosen = choice.decision
+            Task {
+                await model.resolvePermission(request, decision: choice.decision)
+                chosen = nil
+            }
+        } label: {
+            BusyLabel(title: Self.label(choice), isBusy: chosen == choice.decision)
+        }
+        .buttonStyle(.beutl(Self.role(choice.decision), size: size, fills: true))
     }
 
     static func label(_ choice: AgentPermissionRequest.Choice) -> String {
@@ -398,17 +359,17 @@ struct ApprovalCard: View {
         }
     }
 
-    static func kind(_ decision: String) -> PillButtonStyle.Kind {
+    static func role(_ decision: String) -> BeutlButtonStyle.Role {
         switch decision {
         case "allowOnce": .primary
         case "allowAlways": .secondary
-        default: .danger
+        default: .destructive
         }
     }
 }
 
-/// The questions the turn waits on, in the composer's place: each with its header, its options as cards, and an answer
-/// of one's own; then Submit answers.
+/// The questions the turn waits on, in the composer's place: each with its header, its options as rows to choose, and
+/// an answer of one's own; then Submit.
 struct QuestionCard: View {
     let model: AgentThreadModel
     let request: AgentQuestionRequest
@@ -416,88 +377,136 @@ struct QuestionCard: View {
     @State private var texts: [String: String] = [:]
 
     var body: some View {
-        RequestCard(eyebrow: "User input needed") {
-            Text(request.questions.count == 1 ? "Answer the question" : "Fill in the pending answers")
-                .font(.title3.weight(.bold))
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Eyebrow(
+                    text: String(localized: "The agent asks"), symbol: "questionmark.bubble.fill",
+                    tint: BeutlTheme.accentBright)
+                Spacer()
+                if request.questions.count > 1 {
+                    Text("\(answeredCount) of \(request.questions.count) answered")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(BeutlTheme.textSecondary)
+                }
+            }
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 20) {
                     ForEach(request.questions, id: \.id) { question in
                         questionView(question)
                     }
                 }
             }
-            .frame(maxHeight: 360)
+            .frame(maxHeight: 300)
             .fixedSize(horizontal: false, vertical: true)
+            .scrollBounceBehavior(.basedOnSize)
             Button { submit() } label: {
-                ZStack {
-                    Text("Submit answers").opacity(isSubmitting ? 0 : 1)
-                    if isSubmitting { ProgressView().controlSize(.small) }
-                }
+                BusyLabel(title: String(localized: "Send Answers"), isBusy: isSubmitting)
             }
-            .buttonStyle(PillButtonStyle(kind: isComplete ? .primary : .secondary))
+            .buttonStyle(.beutl(isComplete ? .primary : .secondary, fills: true))
             .disabled(isSubmitting || !isComplete)
         }
+        .padding(16)
+        .beutlCard(
+            radius: BeutlTheme.Radius.large,
+            fill: LinearGradient(
+                colors: [BeutlTheme.accent.opacity(0.12), BeutlTheme.surface],
+                startPoint: .topLeading, endPoint: .bottom),
+            stroke: BeutlTheme.accent.opacity(0.3))
+        .shadow(color: .black.opacity(0.35), radius: 20, y: 8)
     }
 
     private func questionView(_ question: AgentQuestionRequest.Question) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if let header = question.header, !header.isEmpty {
                 Text(header)
-                    .font(.footnote.weight(.bold))
-                    .tracking(1)
+                    .font(.caption.weight(.bold))
+                    .tracking(0.6)
                     .textCase(.uppercase)
-                    .foregroundStyle(AgentPalette.muted)
+                    .foregroundStyle(BeutlTheme.textSecondary)
             }
             MarkdownView(question.text)
-            ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
-                let isOn = selected[question.id, default: []].contains(index)
-                Button {
-                    var set = question.multiSelect ? selected[question.id, default: []] : []
-                    if isOn { set.remove(index) } else { set.insert(index) }
-                    selected[question.id] = set
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(option.label).font(.subheadline.weight(.bold))
-                        if let description = option.description, !description.isEmpty {
-                            Text(description).font(.subheadline).foregroundStyle(AgentPalette.muted)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(isOn ? BeutlTheme.accent.opacity(0.1) : Color.white.opacity(0.04),
-                                in: .rect(cornerRadius: 16, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(isOn ? BeutlTheme.accent : AgentPalette.border)
-                    }
-                    .contentShape(.rect(cornerRadius: 16, style: .continuous))
+                .font(.headline)
+                .foregroundStyle(BeutlTheme.textPrimary)
+            VStack(spacing: 8) {
+                ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
+                    optionRow(question, index: index, option: option)
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isOn ? .isSelected : [])
             }
             if question.allowsOther || question.options.isEmpty {
                 Group {
                     if question.isSecret {
-                        SecureField("Or type a custom answer", text: binding(question.id))
+                        SecureField("Or type your own answer", text: binding(question.id))
                     } else {
-                        TextField("Or type a custom answer", text: binding(question.id), axis: .vertical)
+                        TextField("Or type your own answer", text: binding(question.id), axis: .vertical)
                     }
                 }
+                .font(.subheadline)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
-                .frame(minHeight: 54)
-                .background(Color.white.opacity(0.04), in: .rect(cornerRadius: 16, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(AgentPalette.border) }
+                .frame(minHeight: 48)
+                .background(BeutlTheme.surfaceRaised, in: .rect(cornerRadius: BeutlTheme.Radius.medium, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: BeutlTheme.Radius.medium, style: .continuous)
+                        .strokeBorder(BeutlTheme.border)
+                }
             }
         }
         .disabled(isSubmitting)
+    }
+
+    private func optionRow(
+        _ question: AgentQuestionRequest.Question, index: Int, option: AgentQuestionRequest.Option
+    ) -> some View {
+        let isOn = selected[question.id, default: []].contains(index)
+        return Button {
+            var set = question.multiSelect ? selected[question.id, default: []] : []
+            if isOn { set.remove(index) } else { set.insert(index) }
+            selected[question.id] = set
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: question.multiSelect
+                      ? (isOn ? "checkmark.square.fill" : "square")
+                      : (isOn ? "largecircle.fill.circle" : "circle"))
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(isOn ? BeutlTheme.accentBright : BeutlTheme.textTertiary)
+                    .contentTransition(.symbolEffect(.replace))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(option.label)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(BeutlTheme.textPrimary)
+                    if let description = option.description, !description.isEmpty {
+                        Text(description)
+                            .font(.footnote)
+                            .foregroundStyle(BeutlTheme.textSecondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(
+                isOn ? BeutlTheme.accent.opacity(0.16) : BeutlTheme.surfaceRaised,
+                in: .rect(cornerRadius: BeutlTheme.Radius.medium, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: BeutlTheme.Radius.medium, style: .continuous)
+                    .strokeBorder(isOn ? BeutlTheme.accent : BeutlTheme.border, lineWidth: isOn ? 1.5 : 1)
+            }
+            .contentShape(.rect(cornerRadius: BeutlTheme.Radius.medium, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .animation(.snappy(duration: 0.2), value: isOn)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     private var isSubmitting: Bool { model.respondingRequestId == request.requestId }
 
     private func binding(_ id: String) -> Binding<String> {
         Binding(get: { texts[id, default: ""] }, set: { texts[id] = $0 })
+    }
+
+    private var answeredCount: Int {
+        request.questions.count { !answers(for: $0).isEmpty }
     }
 
     private var isComplete: Bool {

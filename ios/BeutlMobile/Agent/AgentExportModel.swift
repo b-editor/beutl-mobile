@@ -195,65 +195,158 @@ final class AgentExportModel {
     }
 }
 
-/// Shows the export's progress, then share and save-to-Photos actions for the finished video.
+/// Shows the export's progress as a ring, then share and save-to-Photos actions for the finished video.
 struct AgentExportSheet: View {
     let model: AgentExportModel
     @Environment(\.dismiss) private var dismiss
     @State private var saveMessage: String?
     @State private var isSaving = false
+    @State private var saved = false
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
-                sheetContent
+            VStack(spacing: 22) {
+                ring
+                    .padding(.top, 8)
+                VStack(spacing: 6) {
+                    Text(title)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(BeutlTheme.textPrimary)
+                        .multilineTextAlignment(.center)
+                    if let detail {
+                        Text(detail)
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(BeutlTheme.textSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+                }
+                Spacer(minLength: 0)
+                actions
             }
-            .padding(28)
+            .padding(.horizontal, 24)
+            .padding(.top, 12)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(BeutlTheme.background)
             .navigationTitle("Export Video")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                    Button("Close", systemImage: "xmark") { dismiss() }
                 }
             }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var ring: some View {
+        ZStack {
+            Circle()
+                .stroke(BeutlTheme.surfaceHigh, lineWidth: 8)
+            Circle()
+                .trim(from: 0, to: ringProgress)
+                .stroke(ringColor, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.smooth(duration: 0.4), value: ringProgress)
+            Group {
+                switch model.phase {
+                case .running, .downloading:
+                    Text(model.progress, format: .percent.precision(.fractionLength(0)))
+                        .font(.title2.weight(.bold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                case .completed:
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 34, weight: .bold))
+                        .foregroundStyle(BeutlTheme.online)
+                        .transition(.scale.combined(with: .opacity))
+                case .failed:
+                    Image(systemName: "exclamationmark")
+                        .font(.system(size: 34, weight: .bold))
+                        .foregroundStyle(BeutlTheme.danger)
+                case .idle:
+                    ProgressView()
+                }
+            }
+            .foregroundStyle(BeutlTheme.textPrimary)
+        }
+        .frame(width: 112, height: 112)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(detail ?? "")
+    }
+
+    private var ringProgress: Double {
+        switch model.phase {
+        case .running, .downloading: model.progress
+        case .completed: 1
+        case .failed, .idle: 0
+        }
+    }
+
+    private var ringColor: Color {
+        switch model.phase {
+        case .completed: BeutlTheme.online
+        case .failed: BeutlTheme.danger
+        default: BeutlTheme.accent
+        }
+    }
+
+    private var title: String {
+        switch model.phase {
+        case .idle: String(localized: "Starting the export…")
+        case .running: String(localized: "Exporting on the desktop…")
+        case .downloading: String(localized: "Saving to this phone…")
+        case .completed(let export, _): export.fileName ?? String(localized: "Export complete")
+        case .failed: String(localized: "The export didn’t finish")
+        }
+    }
+
+    private var detail: String? {
+        switch model.phase {
+        case .running(let export), .downloading(let export):
+            guard export.totalFrames > 0 else { return nil }
+            return String(localized: "\(export.completedFrames) of \(export.totalFrames) frames")
+        case .completed:
+            return saveMessage ?? String(localized: "Share it, or keep it in Photos.")
+        case .failed(let message):
+            return message
+        case .idle:
+            return nil
         }
     }
 
     @ViewBuilder
-    private var sheetContent: some View {
-        switch model.phase {
-        case .idle:
-            ProgressView()
-        case .running(let export):
-            Text("Exporting video…").font(.headline)
-            ProgressView(value: model.progress)
-            Text(verbatim: "\(export.completedFrames) / \(export.totalFrames)")
-            Button("Cancel Export") { model.cancel() }
-        case .downloading(let export):
-            Text("Saving the exported video to the phone…").font(.headline)
-            ProgressView(value: model.progress)
-            Text(verbatim: "\(export.completedFrames) / \(export.totalFrames)")
-        case .completed(let export, let url):
-            Text(export.fileName ?? "Export complete").font(.headline)
-            ShareLink(item: url) {
-                Label("Share", systemImage: "square.and.arrow.up")
+    private var actions: some View {
+        VStack(spacing: 10) {
+            switch model.phase {
+            case .idle, .downloading:
+                EmptyView()
+            case .running:
+                Button("Cancel Export", role: .destructive) { model.cancel() }
+                    .buttonStyle(.beutl(.destructive, fills: true))
+            case .completed(_, let url):
+                ShareLink(item: url) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(.beutl(.primary, fills: true))
+                Button {
+                    saveToPhotos(url)
+                } label: {
+                    BusyLabel(
+                        title: saved ? String(localized: "Saved to Photos") : String(localized: "Save to Photos"),
+                        systemImage: saved ? "checkmark" : "photo.on.rectangle", isBusy: isSaving)
+                }
+                .buttonStyle(.beutl(.secondary, fills: true))
+                .disabled(isSaving || saved)
+            case .failed:
+                Button("Try Again") { model.retry() }
+                    .buttonStyle(.beutl(.primary, fills: true))
             }
-            Button {
-                saveToPhotos(url)
-            } label: {
-                Text(isSaving ? "Saving…" : "Save to Photos")
-            }
-            .disabled(isSaving)
-            if let saveMessage {
-                Text(saveMessage)
-                    .font(.footnote)
-                    .multilineTextAlignment(.center)
-            }
-            Button("Done") { dismiss() }
-        case .failed(let message):
-            Text(message).multilineTextAlignment(.center)
-            Button("Try Again") { model.retry() }
-            Button("Close") { dismiss() }
         }
+        .frame(maxWidth: 420)
     }
 
     private func saveToPhotos(_ url: URL) {
@@ -277,6 +370,7 @@ struct AgentExportSheet: View {
                     request.addResource(with: .video, fileURL: url, options: nil)
                 }
                 saveMessage = String(localized: "Saved to Photos.")
+                saved = true
             } catch {
                 saveMessage = error.localizedDescription
             }

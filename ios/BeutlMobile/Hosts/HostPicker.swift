@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The current desktop at the top of the project list. One tap opens the account's desktops to switch.
+/// The current desktop at the top of the project list. One tap opens the account's desktops to switch, refresh them or
+/// sign out.
 struct HostPicker: View {
     @Environment(HostDirectory.self) private var directory
     @Environment(AccountSession.self) private var account
@@ -17,6 +18,8 @@ struct HostPicker: View {
                         Text(HostText.summary(host))
                         if host.id == directory.selectedHost?.id {
                             Image(systemName: "checkmark")
+                        } else {
+                            Image(systemName: host.isOnline ? "desktopcomputer" : "moon.zzz")
                         }
                     }
                 }
@@ -43,27 +46,20 @@ struct HostPicker: View {
                     Text(host.device.name)
                         .lineLimit(1)
                 } else {
+                    Image(systemName: "desktopcomputer")
+                        .foregroundStyle(BeutlTheme.textSecondary)
                     Text("No desktop")
                 }
                 Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(BeutlTheme.textSecondary)
             }
             .font(.subheadline.weight(.semibold))
+            .foregroundStyle(BeutlTheme.textPrimary)
+            .padding(.horizontal, 4)
         }
         .accessibilityLabel("Desktop")
         .accessibilityValue(directory.selectedHost?.device.name ?? String(localized: "None"))
-    }
-}
-
-struct StatusDot: View {
-    var isOnline: Bool
-
-    var body: some View {
-        Circle()
-            .fill(isOnline ? BeutlTheme.online : Color.secondary.opacity(0.5))
-            .frame(width: 8, height: 8)
-            .accessibilityLabel(isOnline ? "Online" : "Offline")
     }
 }
 

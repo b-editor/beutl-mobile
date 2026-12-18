@@ -98,33 +98,30 @@ struct FrameRegionEditor: View {
             let size = geometry.size
             ZStack {
                 if let mark = rect(in: size) {
-                    Rectangle()
-                        .fill(Color.black.opacity(0.28))
-                        .overlay(alignment: .topLeading) {
-                            Rectangle()
-                                .fill(Color.black.opacity(0.28))
-                                .frame(width: size.width, height: max(0, mark.minY))
-                        }
-                        .overlay(alignment: .topLeading) {
-                            Rectangle()
-                                .fill(Color.black.opacity(0.28))
-                                .frame(width: size.width, height: max(0, size.height - mark.maxY))
-                                .offset(y: mark.maxY)
-                        }
-                    Rectangle()
-                        .stroke(BeutlTheme.accent, lineWidth: 2)
+                    // Dims outside the mark only, so the marked area stays as bright as the frame.
+                    Path { path in
+                        path.addRect(CGRect(origin: .zero, size: size))
+                        path.addRect(mark)
+                    }
+                    .fill(Color.black.opacity(0.5), style: FillStyle(eoFill: true))
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(BeutlTheme.accent.opacity(0.12))
+                        .strokeBorder(BeutlTheme.accentBright, lineWidth: 2)
                         .frame(width: mark.width, height: mark.height)
                         .position(x: mark.midX, y: mark.midY)
-                        .shadow(color: .black.opacity(0.4), radius: 2)
+                        .shadow(color: .black.opacity(0.45), radius: 3)
                     ForEach(corners(mark), id: \.self) { point in
                         Circle()
-                            .fill(BeutlTheme.accent)
+                            .fill(.white)
                             .frame(width: 12, height: 12)
-                            .overlay(Circle().stroke(.white, lineWidth: 2))
+                            .overlay(Circle().strokeBorder(BeutlTheme.accent, lineWidth: 2.5))
+                            .shadow(color: .black.opacity(0.35), radius: 2)
                             .position(point)
                     }
                 }
             }
+            // The whole frame takes the drag, also before anything is marked, when the stack has nothing in it.
+            .frame(width: size.width, height: size.height)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 4)
@@ -171,99 +168,127 @@ struct FrameRegionEditor: View {
     }
 }
 
-/// The preview pane while annotating: frozen frame, rectangle editor, and Cancel/Clear/Done.
+/// The preview pane while annotating: the frozen frame to drag an area on, and Cancel, Clear and Attach.
 struct PreviewFrameAnnotationEditor: View {
     @Bindable var annotation: PreviewFrameAnnotation
     let onDone: (RemoteFrameAttachment?) -> Void
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Button("Cancel", systemImage: "xmark") { annotation.cancel() }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
+        VStack(spacing: 14) {
+            HStack(spacing: 10) {
+                Button("Cancel") { annotation.cancel() }
+                    .buttonStyle(.beutl(.secondary, size: .compact))
                     .accessibilityLabel("Cancel annotation")
-                Spacer()
-                Text("Frame at \(annotation.time.formatted(.number.precision(.fractionLength(0...2)))) s")
-                    .font(.footnote.weight(.semibold).monospacedDigit())
-                Spacer()
-                Button("Clear", systemImage: "trash") { annotation.clearRegion() }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
-                    .disabled(annotation.region == nil)
-                    .accessibilityLabel("Clear marked area")
-                Button("Done", systemImage: "checkmark") { onDone(annotation.makeAttachment()) }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
-                    .accessibilityLabel("Attach frame")
+                Spacer(minLength: 0)
+                Label {
+                    Text(verbatim: timecode)
+                        .monospacedDigit()
+                } icon: {
+                    Image(systemName: "viewfinder")
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(BeutlTheme.textPrimary)
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+                .glassEffect(.regular, in: .capsule)
+                Spacer(minLength: 0)
+                Button {
+                    onDone(annotation.makeAttachment())
+                } label: {
+                    Label("Attach", systemImage: "paperclip")
+                }
+                .buttonStyle(.beutl(.primary, size: .compact))
+                .accessibilityLabel("Attach frame")
             }
             if let error = annotation.error {
-                StatusCapsule(text: error, symbol: "exclamationmark.circle", tint: BeutlTheme.missing)
+                StatusCapsule(text: error, symbol: "exclamationmark.circle.fill", tint: BeutlTheme.danger)
             }
             if let image = annotation.image {
                 Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .overlay { FrameRegionEditor(annotation: annotation) }
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(BeutlTheme.border))
+                    .clipShape(.rect(cornerRadius: BeutlTheme.Radius.large, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: BeutlTheme.Radius.large, style: .continuous)
+                            .strokeBorder(BeutlTheme.accent.opacity(0.6), lineWidth: 1.5)
+                    }
             }
-            Text("Drag on the frame to mark the area to change.")
-                .font(.footnote)
-                .foregroundStyle(AgentPalette.muted)
+            HStack(spacing: 10) {
+                Image(systemName: annotation.region == nil ? "hand.draw" : "checkmark.circle.fill")
+                    .foregroundStyle(annotation.region == nil ? BeutlTheme.textSecondary : BeutlTheme.online)
+                Text(annotation.region == nil
+                     ? "Drag on the frame to mark the area to change, or attach the whole frame."
+                     : "Area marked. Drag again to redraw it.")
+                    .foregroundStyle(BeutlTheme.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if annotation.region != nil {
+                    Button("Clear") { annotation.clearRegion() }
+                        .buttonStyle(.beutl(.secondary, size: .compact))
+                        .accessibilityLabel("Clear marked area")
+                }
+            }
+            .font(.footnote)
         }
         .frame(maxWidth: .infinity)
     }
+
+    private var timecode: String {
+        String(localized: "Frame at \(PreviewTimecode.clock(annotation.time, showsHours: annotation.time >= 3600))")
+    }
 }
 
-/// The attachment chip over a composer: the captured frame, its time and the marked area.
+/// The attachment chip over a composer: the captured frame with its marked area, its time and the area's size.
 struct FrameAttachmentChip: View {
     let frame: RemoteFrameAttachment
     var dismiss: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 10) {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 64, height: 36)
-                    .clipShape(.rect(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(BeutlTheme.border))
-            } else {
-                Image(systemName: "photo")
-                    .frame(width: 64, height: 36)
-                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 6))
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Frame at \(frame.time.formatted(.number.precision(.fractionLength(0...2)))) s")
-                    .font(.footnote.weight(.semibold))
-                if let rectangle = frame.rectangle {
-                    Text("Area \(Int(rectangle.x.rounded())), \(Int(rectangle.y.rounded())) · "
-                        + "\(Int(rectangle.width.rounded())) × \(Int(rectangle.height.rounded()))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(AgentPalette.muted)
+            Group {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    Image(systemName: "photo")
+                        .foregroundStyle(BeutlTheme.textSecondary)
                 }
             }
-            Spacer(minLength: 0)
+            .frame(width: 64, height: 36)
+            .background(BeutlTheme.surfaceRaised)
+            .clipShape(.rect(cornerRadius: 8, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(frame.rectangle == nil ? BeutlTheme.border : BeutlTheme.accent, lineWidth: 1.5)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: String(localized: "Frame at \(PreviewTimecode.clock(frame.time, showsHours: frame.time >= 3600))"))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(BeutlTheme.textPrimary)
+                Text(frame.rectangle == nil
+                     ? String(localized: "Whole frame")
+                     : String(localized: "Marked area \(Int(frame.rectangle?.width.rounded() ?? 0)) × \(Int(frame.rectangle?.height.rounded() ?? 0))"))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(BeutlTheme.textSecondary)
+            }
             if let dismiss {
-                Button("Remove frame", systemImage: "xmark", action: dismiss)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.small)
-                    .accessibilityLabel("Remove frame")
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(BeutlTheme.textSecondary)
+                        .frame(width: 26, height: 26)
+                        .background(BeutlTheme.surfaceHigh, in: .circle)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove frame")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.leading, 8)
+        .padding(.trailing, dismiss == nil ? 12 : 8)
+        .frame(height: 52)
+        .glassEffect(.regular, in: .rect(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 

@@ -14,22 +14,17 @@ struct PreviewAgentComposer: View {
     var body: some View {
         VStack(spacing: 10) {
             if let error = actionError {
-                StatusCapsule(text: error, symbol: "exclamationmark.circle", tint: BeutlTheme.missing,
+                StatusCapsule(text: error, symbol: "exclamationmark.circle.fill", tint: BeutlTheme.danger,
                               dismiss: dismissError)
             }
-            if let frame = project.composerFrame {
-                FrameAttachmentChip(frame: frame) { project.composerFrame = nil }
-            }
-            if let material = project.composerMaterial {
-                MaterialAttachmentChip(material: material, isUploading: project.composerIsUploadingMaterial) {
-                    project.composerMaterial = nil
-                }
-            } else if project.composerIsUploadingMaterial {
-                StatusCapsule(text: String(localized: "Sending photo or video…"), symbol: "arrow.up.circle")
-            }
+            AttachmentTray(
+                frame: project.composerFrame, material: project.composerMaterial,
+                isUploading: project.composerIsUploadingMaterial,
+                onRemoveFrame: { project.composerFrame = nil }, onRemoveMaterial: { project.composerMaterial = nil })
             composer
         }
-        .animation(.easeOut(duration: 0.22), value: actionError)
+        .animation(BeutlTheme.appear, value: actionError)
+        .animation(BeutlTheme.appear, value: project.composerFrame?.jpeg.count)
         .photosPicker(isPresented: $showMediaPicker, selection: $pickerItem,
                       matching: .any(of: [.images, .videos]))
         .onChange(of: pickerItem) { _, item in
@@ -54,7 +49,7 @@ struct PreviewAgentComposer: View {
         case .thread(let id):
             let thread = project.threadModel(for: id)
             AgentComposer(
-                text: $project.composerDraft, placeholder: String(localized: "Ask anything"),
+                text: $project.composerDraft, placeholder: String(localized: "Ask the agent…"),
                 isRunning: thread.isRunning, isSending: isSending || thread.isSending || thread.isStopping,
                 canSend: !project.composerIsUploadingMaterial,
                 onSend: send, onStop: { Task { await thread.stop() } },
@@ -69,7 +64,7 @@ struct PreviewAgentComposer: View {
         case .newThread:
             if let draft = project.newThread {
                 AgentComposer(
-                    text: $project.composerDraft, placeholder: String(localized: "Ask anything"),
+                    text: $project.composerDraft, placeholder: String(localized: "Ask the agent…"),
                     isSending: isSending || draft.isStarting,
                     canSend: draft.provider?.isAvailable == true && !project.composerIsUploadingMaterial,
                     onSend: send, onPickMedia: { showMediaPicker = true }
@@ -79,7 +74,7 @@ struct PreviewAgentComposer: View {
             }
         case .noThread:
             AgentComposer(
-                text: $project.composerDraft, placeholder: String(localized: "Ask anything"), canSend: false,
+                text: $project.composerDraft, placeholder: String(localized: "Ask the agent…"), canSend: false,
                 onSend: {}
             ) { _ in EmptyView() }
         }
