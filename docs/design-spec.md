@@ -425,7 +425,8 @@ Implementation: [`PreviewView`](../ios/BeutlMobile/Preview/PreviewView.swift).
 - **Composer**: the same composer and drafts as the conversation, sending to the thread shown or starting the new
   thread's draft. A successful send closes the full preview to show the message and the reply; a refusal keeps the
   draft and says why.
-- With the keyboard up, the timeline gives up its room before the player does.
+- With the keyboard up, the timeline gives up its room before the player does; once that room is gone, the player
+  shrinks to keep the controls in view (#41 tracks keeping it whole).
 
 #### Marking a frame
 
@@ -535,5 +536,6 @@ see [`FakeData`](../ios/BeutlMobile/Hosts/FakeData.swift).
 Open design and implementation items on the board:
 
 - #38 — resolve the thread model's display name and effort in the composer.
+- #41 — keep the full preview's player at its full size while typing in its composer.
 - #44 — push notifications for approvals, finished turns, errors and finished exports.
 - #47 — TestFlight external testing and App Store release.
