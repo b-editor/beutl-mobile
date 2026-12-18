@@ -118,6 +118,11 @@ actor RemoteHostConnection {
         try await currentSession().request(method, params: params)
     }
 
+    /// Sends a request with its own deadline, for operations such as a file transfer.
+    func request(_ method: String, params: JSONValue? = nil, timeout: Duration) async throws -> JSONValue {
+        try await currentSession().request(method, params: params, timeout: timeout)
+    }
+
     func request<Params: Encodable & Sendable, Result: Decodable & Sendable>(
         _ method: String, params: Params, as type: Result.Type = Result.self
     ) async throws -> Result {

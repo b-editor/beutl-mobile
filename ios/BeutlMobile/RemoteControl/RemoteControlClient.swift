@@ -24,10 +24,13 @@ final class RemoteControlClient: RemoteControlStatus {
     @ObservationIgnored private let backoff: [Duration]
     @ObservationIgnored private let cache: RemoteCacheStore?
     @ObservationIgnored private let turnIceServers: @Sendable () async throws -> [RemoteIceServer]
+    @ObservationIgnored private let fileHTTP: RemoteFileHTTP
+    @ObservationIgnored private let fileOrigin: URL?
     @ObservationIgnored private var connection: RemoteHostConnection?
     @ObservationIgnored private var sources: [String: RemoteProjectListSource] = [:]
     @ObservationIgnored private var agentSources: [String: RemoteAgentSource] = [:]
     @ObservationIgnored private var previewSources: [String: RemotePreviewSource] = [:]
+    @ObservationIgnored private var fileSources: [String: RemoteFileTransferClient] = [:]
     @ObservationIgnored private var stateTask: Task<Void, Never>?
     @ObservationIgnored private var peersTask: Task<Void, Never>?
     /// The last change of the relay's activity; the next one waits for it, so they apply in order.
@@ -38,7 +41,9 @@ final class RemoteControlClient: RemoteControlStatus {
         approvalRetry: Duration = .seconds(5),
         backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30)],
         cache: RemoteCacheStore? = nil,
-        turnIceServers: @escaping @Sendable () async throws -> [RemoteIceServer] = { PreviewIceServers.standard }
+        turnIceServers: @escaping @Sendable () async throws -> [RemoteIceServer] = { PreviewIceServers.standard },
+        fileHTTP: @escaping RemoteFileHTTP = RemoteFileTransferClient.defaultHTTP,
+        fileOrigin: URL? = nil
     ) {
         self.identity = identity
         self.relay = relay
@@ -46,11 +51,14 @@ final class RemoteControlClient: RemoteControlStatus {
         self.backoff = backoff
         self.cache = cache
         self.turnIceServers = turnIceServers
+        self.fileHTTP = fileHTTP
+        self.fileOrigin = fileOrigin
         var options = options
         for capability in [
             RemoteProjectMethods.capability, RemoteThreadMethods.capability, RemoteThreadMethods.writeCapability,
             RemoteThreadMethods.surfaceCapability, RemoteThreadMethods.frameCapability, RemoteProjectCreateMethods.capability,
             RemoteHostedRepositoryMethods.capability,
+            RemoteFileMethods.capability,
             RemotePlaybackMethods.capability, RemoteTimelineMethods.capability,
         ]
             where !options.capabilities.contains(capability)
@@ -87,11 +95,25 @@ final class RemoteControlClient: RemoteControlStatus {
         }
         let relay = RemoteRelayClient(key: identity.publicKey, configuration: configuration)
         let options = RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: version))
-        return RemoteControlClient(identity: identity, relay: relay, options: options, cache: .shared) {
-            [weak account] in
-            guard let account else { throw RemoteTransportClosedError() }
-            return try await account.previewIceServers()
-        }
+        let serverOrigin = account.server.origin
+        return RemoteControlClient(
+            identity: identity, relay: relay, options: options, cache: .shared,
+            turnIceServers: {
+                [weak account] in
+                guard let account else { throw RemoteTransportClosedError() }
+                return try await account.previewIceServers()
+            },
+            fileHTTP: {
+                [weak account] request in
+                guard let account else { throw RemoteTransportClosedError() }
+                guard let url = request.url,
+                      RemoteFileTransferClient.isAllowedRelayURL(url, origin: serverOrigin) else {
+                    throw RemoteRPCError(code: RemoteErrorCodes.invalidParams,
+                                         message: "The desktop returned an unexpected Beutl Web file URL.")
+                }
+                return try await account.send(request)
+            },
+            fileOrigin: serverOrigin)
     }
 
     func setActive(_ isActive: Bool) {
@@ -124,6 +146,7 @@ final class RemoteControlClient: RemoteControlStatus {
         sources = sources.filter { $0.key == fingerprint }
         agentSources = agentSources.filter { $0.key == fingerprint }
         previewSources = previewSources.filter { $0.key == fingerprint }
+        fileSources = fileSources.filter { $0.key == fingerprint }
         guard let fingerprint else { return }
         let connection = hostConnection(for: fingerprint)
         self.connection = connection
@@ -161,12 +184,23 @@ final class RemoteControlClient: RemoteControlStatus {
         return source
     }
 
+    /// The file transfer client and account-authorized HTTP client for a desktop.
+    func fileTransfer(forHost fingerprint: String?) -> RemoteFileTransferClient? {
+        guard let fingerprint else { return nil }
+        if let source = fileSources[fingerprint] { return source }
+        let source = RemoteFileTransferClient(
+            connection: hostConnection(for: fingerprint), http: fileHTTP, allowedOrigin: fileOrigin)
+        fileSources[fingerprint] = source
+        return source
+    }
+
     /// The connection to a desktop, which the project, agent and preview sources of that desktop share.
     private func hostConnection(for fingerprint: String) -> RemoteHostConnection {
         if let connection, connection.hostFingerprint == fingerprint { return connection }
         if let source = sources[fingerprint] { return source.connection }
         if let source = agentSources[fingerprint] { return source.connection }
         if let source = previewSources[fingerprint] { return source.connection }
+        if let source = fileSources[fingerprint] { return source.connection }
         return RemoteHostConnection(
             relay: relay, identity: identity, hostFingerprint: fingerprint, options: options,
             approvalRetry: approvalRetry, backoff: backoff)
