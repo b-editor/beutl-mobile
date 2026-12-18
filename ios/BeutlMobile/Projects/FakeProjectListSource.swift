@@ -30,6 +30,9 @@ actor FakeProjectListSource: ProjectListSource {
     private var isHoldingTemplates = false
     private var heldTemplateRequests: [CheckedContinuation<Void, Never>] = []
     var hasHeldTemplateRequests: Bool { !heldTemplateRequests.isEmpty }
+    private var isHoldingHosted = false
+    private var heldHostedRequests: [CheckedContinuation<Void, Never>] = []
+    var hasHeldHostedRequests: Bool { !heldHostedRequests.isEmpty }
     /// How many times `projects/templates` was called.
     private(set) var templateRequests = 0
     /// Every `projects/create` request, in order.
@@ -137,6 +140,11 @@ actor FakeProjectListSource: ProjectListSource {
 
     func hostedRepositories() async throws -> [RemoteHostedRepository] {
         hostedRequests += 1
+        if isHoldingHosted {
+            await withCheckedContinuation { continuation in
+                heldHostedRequests.append(continuation)
+            }
+        }
         if let hostedError { throw hostedError }
         return hosted
     }
@@ -229,6 +237,17 @@ actor FakeProjectListSource: ProjectListSource {
         isHoldingTemplates = false
         let held = heldTemplateRequests
         heldTemplateRequests = []
+        for continuation in held { continuation.resume() }
+    }
+
+    func holdHosted() {
+        isHoldingHosted = true
+    }
+
+    func releaseHosted() {
+        isHoldingHosted = false
+        let held = heldHostedRequests
+        heldHostedRequests = []
         for continuation in held { continuation.resume() }
     }
 

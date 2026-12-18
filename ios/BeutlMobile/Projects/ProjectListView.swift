@@ -129,7 +129,11 @@ struct ProjectListView: View {
 
     private var list: some View {
         let sections = model.sections
-        let hasHosted = !model.hostedRepositories.isEmpty || model.hostedError != nil
+        let query = model.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hosted = query.isEmpty
+            ? model.hostedRepositories
+            : model.hostedRepositories.filter { $0.name.localizedStandardContains(query) }
+        let hasHosted = !hosted.isEmpty || model.hostedError != nil
         return ScrollView {
             if sections.isEmpty && !hasHosted {
                 Group {
@@ -163,14 +167,14 @@ struct ProjectListView: View {
                 }
                 if hasHosted {
                     Section {
-                        ForEach(model.hostedRepositories, id: \.id) { repository in
+                        ForEach(hosted, id: \.id) { repository in
                             hostedRow(repository)
                         }
                         if let error = model.hostedError {
                             VStack(alignment: .leading, spacing: 8) {
                                 Label(error, systemImage: "exclamationmark.triangle.fill")
                                     .foregroundStyle(BeutlTheme.missing)
-                                Button("Try Again") {
+                                Button(model.hostedOutcomeUnknown ? "Refresh Projects" : "Try Again") {
                                     Task { await model.refresh() }
                                 }
                                 .buttonStyle(.glassProminent)
@@ -182,7 +186,7 @@ struct ProjectListView: View {
                     } header: {
                         HStack(spacing: 6) {
                             Text("Hosted Repositories")
-                            Text("\(model.hostedRepositories.count)")
+                            Text("\(hosted.count)")
                                 .foregroundStyle(BeutlTheme.textTertiary)
                             Spacer()
                         }
@@ -240,7 +244,7 @@ struct ProjectListView: View {
                 repository: repository, isOpening: model.openingHostedId == repository.id)
         }
         .buttonStyle(.plain)
-        .disabled(model.openingHostedId != nil)
+        .disabled(model.openingHostedId != nil || model.hostedOutcomeUnknown)
     }
 }
 

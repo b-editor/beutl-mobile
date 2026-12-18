@@ -426,6 +426,34 @@ struct ProjectListModelTests {
         let failingModel = ProjectListModel(source: failing)
         #expect(await failingModel.openHostedRepository(repository) == nil)
         #expect(failingModel.hostedError == "No project in that repository.")
+        #expect(!failingModel.hostedOutcomeUnknown)
+
+        await failing.setOpenHostedError(RemoteRequestTimeoutError(method: RemoteHostedRepositoryMethods.open))
+        #expect(await failingModel.openHostedRepository(repository) == nil)
+        #expect(failingModel.hostedOutcomeUnknown)
+        #expect(failingModel.hostedError != nil)
+        await failing.setOpenHostedError(nil)
+        await failingModel.refresh()
+        #expect(!failingModel.hostedOutcomeUnknown)
+    }
+
+    @Test func runAppliesProjectChangesWhileHostedListLoads() async throws {
+        let source = FakeProjectListSource(projects: [Self.project("a")])
+        let model = ProjectListModel(source: source)
+        await source.holdHosted()
+        let task = Task { await model.run() }
+        defer {
+            task.cancel()
+            Task { await source.releaseHosted() }
+        }
+        try await waitUntil { model.loadState == .loaded }
+        while !(await source.hasHeldHostedRequests) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        await source.send(removed: ["a"])
+        try await waitUntil { model.projects["a"] == nil }
+        #expect(model.hostedRepositories.isEmpty)
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {

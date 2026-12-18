@@ -63,6 +63,8 @@ final class ProjectListModel {
     private(set) var openingHostedId: String?
     /// Why the last hosted repository request failed, until it succeeds or is retried.
     var hostedError: String?
+    /// The hosted open ended without a confirmed result, so retrying could clone again without reconciling.
+    private(set) var hostedOutcomeUnknown = false
 
     init(source: any ProjectListSource) {
         self.source = source
@@ -72,10 +74,14 @@ final class ProjectListModel {
     /// Lists the projects and applies `projects/changed` until the task is cancelled.
     func run() async {
         let changes = await source.changes()
-        await refresh()
+        await listProjects()
+        // Consume project notifications while the optional hosted list loads, so a slow hosted request does not
+        // hold back ordinary project updates.
+        async let hosted: Void = refreshHostedRepositories()
         for await change in changes {
             apply(change)
         }
+        await hosted
     }
 
     /// Lists the projects again.
@@ -113,13 +119,16 @@ final class ProjectListModel {
     private func refreshHostedRepositories() async {
         guard !isLoadingHosted else { return }
         isLoadingHosted = true
-        hostedError = nil
         defer { isLoadingHosted = false }
         do {
             hostedRepositories = try await source.hostedRepositories()
+            hostedError = nil
+            hostedOutcomeUnknown = false
         } catch is CancellationError {
         } catch is RemoteProjectsUnsupportedError {
             hostedRepositories = []
+            hostedError = nil
+            hostedOutcomeUnknown = false
         } catch is RemoteHostOfflineError {
         } catch {
             hostedError = (error as? RemoteRPCError)?.message ?? error.localizedDescription
@@ -131,6 +140,7 @@ final class ProjectListModel {
         guard openingHostedId == nil else { return nil }
         openingHostedId = repository.id
         hostedError = nil
+        hostedOutcomeUnknown = false
         defer { openingHostedId = nil }
         do {
             let opened = try await source.openHostedRepository(id: repository.id)
@@ -141,7 +151,12 @@ final class ProjectListModel {
         } catch is CancellationError {
             return nil
         } catch {
-            hostedError = (error as? RemoteRPCError)?.message ?? error.localizedDescription
+            if error is RemoteRequestTimeoutError || error is RemoteSessionClosedError {
+                hostedOutcomeUnknown = true
+                hostedError = String(localized: "The desktop may have cloned the repository, but didn’t confirm it. Refresh the project list before trying again.")
+            } else {
+                hostedError = (error as? RemoteRPCError)?.message ?? error.localizedDescription
+            }
             return nil
         }
     }
