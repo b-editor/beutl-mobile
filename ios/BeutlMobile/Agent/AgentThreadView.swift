@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 /// A thread's conversation with the desktop's agent, live, laid out as T3 Code's mobile app lays out a thread (MIT, see
 /// THIRD_PARTY_NOTICES.md): the feed, then at the bottom a waiting approval over the composer, or a waiting question in
@@ -16,6 +17,8 @@ struct AgentThreadView: View {
     /// Where the transcript is scrolled, so it can be put back on its end.
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var follow = TranscriptFollow()
+    @State private var showMediaPicker = false
+    @State private var pickerItem: PhotosPickerItem?
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var maxWidth: CGFloat { sizeClass == .regular ? 960 : .infinity }
@@ -41,6 +44,20 @@ struct AgentThreadView: View {
                     }
             }
             .task { await model.run() }
+            .photosPicker(isPresented: $showMediaPicker, selection: $pickerItem,
+                          matching: .any(of: [.images, .videos]))
+            .onChange(of: pickerItem) { _, item in
+                guard let item else { return }
+                pickerItem = nil
+                Task {
+                    guard let url = await loadPickedMediaFile(item) else {
+                        model.actionError = String(localized: "The selected photo or video could not be read.")
+                        return
+                    }
+                    defer { try? FileManager.default.removeItem(at: url) }
+                    await model.attachMedia(fileURL: url)
+                }
+            }
     }
 
     @ViewBuilder
@@ -159,12 +176,23 @@ struct AgentThreadView: View {
                     FrameAttachmentChip(frame: frame) { model.frame = nil }
                         .padding(.horizontal, 12)
                 }
+                if let material = model.material {
+                    MaterialAttachmentChip(material: material, isUploading: model.isUploadingMaterial) {
+                        model.material = nil
+                    }
+                    .padding(.horizontal, 12)
+                } else if model.isUploadingMaterial {
+                    StatusCapsule(text: String(localized: "Sending photo or video…"), symbol: "arrow.up.circle")
+                        .padding(.horizontal, 16)
+                }
                 AgentComposer(
                     text: $model.draft,
                     placeholder: permissions.isEmpty
                         ? String(localized: "Ask anything") : String(localized: "Send feedback to decline this request"),
                     isRunning: model.isRunning, isSending: model.isSending || model.isStopping,
-                    onSend: { Task { await model.send() } }, onStop: { Task { await model.stop() } }
+                    canSend: !model.isUploadingMaterial,
+                    onSend: { Task { await model.send() } }, onStop: { Task { await model.stop() } },
+                    onPickMedia: { showMediaPicker = true }
                 ) { form in
                     if let modelName = model.timeline.model ?? threadModelName {
                         ThreadModelMenu(

@@ -74,6 +74,8 @@ struct AgentComposer<ModelControl: View>: View {
     var canSend = true
     var onSend: () -> Void
     var onStop: () -> Void = {}
+    /// Opens the photo and video picker for a project material attachment.
+    var onPickMedia: (() -> Void)? = nil
     /// The model control, in the compact form in the capsule and the wide form in the card.
     @ViewBuilder var modelControl: (AgentComposerForm) -> ModelControl
     @FocusState private var isFocused: Bool
@@ -90,6 +92,9 @@ struct AgentComposer<ModelControl: View>: View {
         let form = form
         AgentComposerLayout(form: form) {
             Menu {
+                if let onPickMedia {
+                    Button("Add photos or videos", systemImage: "photo.on.rectangle") { onPickMedia() }
+                }
                 Button("Add files", systemImage: "paperclip") {}
                 Button("Attach current frame", systemImage: "photo") {}
                 Button("Attach scene context", systemImage: "film") {}

@@ -178,6 +178,59 @@ final class AgentProjectModel {
         }
     }
 
+    /// The photo or video attached to what the preview composer sends, kept with the target like its draft.
+    var composerMaterial: RemoteMaterial? {
+        get {
+            switch composerTarget {
+            case .thread(let id): threadModel(for: id).material
+            case .newThread: newThread?.material
+            case .noThread: nil
+            }
+        }
+        set {
+            switch composerTarget {
+            case .thread(let id): threadModel(for: id).material = newValue
+            case .newThread: newThread?.material = newValue
+            case .noThread:
+                guard newValue != nil else { return }
+                beginNewThread()
+                newThread?.material = newValue
+            }
+        }
+    }
+
+    var composerIsUploadingMaterial: Bool {
+        switch composerTarget {
+        case .thread(let id): threadModel(for: id).isUploadingMaterial
+        case .newThread: newThread?.isUploadingMaterial ?? false
+        case .noThread: false
+        }
+    }
+
+    /// Imports a picked photo or video into the project's materials for the target captured when the picker opened.
+    func attachComposerMedia(fileURL: URL, target: ComposerTarget? = nil,
+                             draft capturedDraft: AgentNewThreadModel? = nil) async {
+        switch target ?? composerTarget {
+        case .thread(let id):
+            await threadModel(for: id).attachMedia(fileURL: fileURL)
+        case .newThread:
+            if let draft = capturedDraft ?? newThread, draft === newThread { await draft.attachMedia(fileURL: fileURL) }
+        case .noThread:
+            if target == nil || composerTarget == .noThread {
+                beginNewThread()
+                if let draft = newThread { await draft.attachMedia(fileURL: fileURL) }
+            }
+        }
+    }
+
+    func setComposerError(_ message: String) {
+        switch composerTarget {
+        case .thread(let id): threadModel(for: id).actionError = message
+        case .newThread: newThread?.actionError = message
+        case .noThread: break
+        }
+    }
+
     /// Sends the preview composer's text to what the agent screen shows, as its own composer would: to the thread
     /// shown, or by starting the new thread's draft. Returns the screen to show next: the agent once the message is
     /// sent, so its reply can be watched; the preview when the desktop refused it, with the text kept and the reason
@@ -192,9 +245,11 @@ final class AgentProjectModel {
             if newThread === draft {
                 let leftoverDraft = draft.draft
                 let leftoverFrame = draft.frame
+                let leftoverMaterial = draft.material
                 select(threadId: id)
                 if !leftoverDraft.isEmpty { threadModel(for: id).draft = leftoverDraft }
                 if let leftoverFrame { threadModel(for: id).frame = leftoverFrame }
+                if let leftoverMaterial { threadModel(for: id).material = leftoverMaterial }
             }
             // The thread exists even when its first message was refused; the thread keeps the message and says why.
             return threadModel(for: id).actionError == nil ? .agent : .preview

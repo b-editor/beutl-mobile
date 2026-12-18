@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// The `threads` methods and the project open and close (b-editor/beutl `docs/remote-control/README.md`).
 enum RemoteThreadMethods {
@@ -25,6 +26,7 @@ enum RemoteThreadMethods {
     static let surfaceCapability = "threads.surface"
     /// The capability of preview frame attachments on `threads/send`.
     static let frameCapability = "threads.frame"
+    static let filesCapability = "threads.files"
     static let respondSurface = "threads/respondSurface"
 }
 
@@ -50,17 +52,19 @@ actor RemoteAgentSource: AgentSource {
     nonisolated let connection: RemoteHostConnection
     private let retryDelay: Duration
     private let cache: RemoteCacheStore?
+    private let fileTransfer: RemoteFileTransferClient?
     /// Subscriptions open per thread. The desktop holds one per thread and session, so only the last one to end
     /// unsubscribes: a thread screen that goes away must not end the one that replaced it.
     private var subscriberCounts: [String: Int] = [:]
 
     init(
         connection: RemoteHostConnection, retryDelay: Duration = .milliseconds(200),
-        cache: RemoteCacheStore? = nil
+        cache: RemoteCacheStore? = nil, fileTransfer: RemoteFileTransferClient? = nil
     ) {
         self.connection = connection
         self.retryDelay = retryDelay
         self.cache = cache
+        self.fileTransfer = fileTransfer
     }
 
     func openProject(id: String) async throws -> RemoteProjectOpened {
@@ -258,12 +262,92 @@ actor RemoteAgentSource: AgentSource {
     func send(projectId: String, threadId: String, text: String, frame: RemoteFrameAttachment?) async throws
         -> RemoteThreadSent
     {
+        try await send(projectId: projectId, threadId: threadId, text: text, frame: frame, files: nil)
+    }
+
+    func send(projectId: String, threadId: String, text: String, frame: RemoteFrameAttachment?,
+              files: [RemoteThreadFileAttachment]?) async throws -> RemoteThreadSent
+    {
         let params = try JSONValue.encode(RemoteThreadSendParams(
-            projectId: projectId, threadId: threadId, text: text, frame: frame))
+            projectId: projectId, threadId: threadId, text: text, frame: frame, files: files))
+        let capability: String
+        if let files, !files.isEmpty {
+            capability = RemoteThreadMethods.filesCapability
+        } else if frame != nil {
+            capability = RemoteThreadMethods.frameCapability
+        } else {
+            capability = RemoteThreadMethods.writeCapability
+        }
         let result = try await act(
-            RemoteThreadMethods.send, params: params,
-            capability: frame == nil ? RemoteThreadMethods.writeCapability : RemoteThreadMethods.frameCapability)
+            RemoteThreadMethods.send, params: params, capability: capability)
         return try decode(RemoteThreadSent.self, from: result, method: RemoteThreadMethods.send)
+    }
+
+    func importMaterial(projectId: String, fileURL: URL, name: String?) async throws -> RemoteMaterial {
+        guard let fileTransfer else {
+            throw RemoteRPCError(code: RemoteErrorCodes.internalError, message: "File transfer is not available.")
+        }
+        while true {
+            try await waitUntilConnectedOrOffline()
+            if let session = await connection.session, await !session.isClosed {
+                guard await session.supports(RemoteMaterialMethods.capability) else {
+                    throw RemoteRPCError(code: RemoteErrorCodes.capabilityNotNegotiated,
+                                         message: "Update Beutl on the desktop to import materials from the phone.")
+                }
+                break
+            }
+            try await Task.sleep(for: retryDelay)
+        }
+        let mediaType = UTType(filenameExtension: fileURL.pathExtension)?.preferredMIMEType
+            ?? "application/octet-stream"
+        let received = try await fileTransfer.upload(fileURL: fileURL, name: name, mediaType: mediaType)
+        let params = try JSONValue.encode(RemoteImportMaterialParams(
+            projectId: projectId, fileId: received.id, name: name))
+        let result = try await act(
+            RemoteMaterialMethods.importMaterial, params: params, capability: RemoteMaterialMethods.capability)
+        return try decode(RemoteMaterial.self, from: result, method: RemoteMaterialMethods.importMaterial)
+    }
+
+    func startExport(projectId: String, scene: String?) async throws -> RemoteExport {
+        let params = try JSONValue.encode(RemoteExportStartParams(projectId: projectId, scene: scene))
+        let result = try await act(
+            RemoteExportMethods.start, params: params, capability: RemoteExportMethods.capability)
+        return try decode(RemoteExport.self, from: result, method: RemoteExportMethods.start)
+    }
+
+    func exportStatus(exportId: String) async throws -> RemoteExport {
+        let params = try JSONValue.encode(RemoteExportParams(exportId: exportId))
+        let result = try await act(
+            RemoteExportMethods.status, params: params, capability: RemoteExportMethods.capability)
+        return try decode(RemoteExport.self, from: result, method: RemoteExportMethods.status)
+    }
+
+    func cancelExport(exportId: String) async throws -> RemoteExport {
+        let params = try JSONValue.encode(RemoteExportParams(exportId: exportId))
+        let result = try await act(
+            RemoteExportMethods.cancel, params: params, capability: RemoteExportMethods.capability)
+        return try decode(RemoteExport.self, from: result, method: RemoteExportMethods.cancel)
+    }
+
+    func exportChanges() async -> AsyncStream<RemoteExport> {
+        let notifications = connection.notifications()
+        let (stream, continuation) = AsyncStream.makeStream(of: RemoteExport.self)
+        let task = Task {
+            for await notification in notifications where notification.method == RemoteExportMethods.changed {
+                guard let export = try? notification.decodeParams(as: RemoteExport.self) else { continue }
+                continuation.yield(export)
+            }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return stream
+    }
+
+    func downloadExport(offerId: String, to destination: URL) async throws -> URL {
+        guard let fileTransfer else {
+            throw RemoteRPCError(code: RemoteErrorCodes.internalError, message: "File transfer is not available.")
+        }
+        return try await fileTransfer.download(offerId: offerId, to: destination)
     }
 
     func respondPermission(projectId: String, threadId: String, requestId: String,

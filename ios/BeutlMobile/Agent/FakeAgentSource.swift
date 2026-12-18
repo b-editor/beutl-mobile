@@ -44,6 +44,10 @@ actor FakeAgentSource: AgentSource {
     private(set) var actions: [Action] = []
     /// Frames attached to messages sent, in order.
     private(set) var sentFrames: [RemoteFrameAttachment] = []
+    /// Material files attached to messages sent, in order.
+    private(set) var sentFiles: [RemoteThreadFileAttachment] = []
+    private var exports: [String: RemoteExport] = [:]
+    private var exportWatchers: [UUID: AsyncStream<RemoteExport>.Continuation] = [:]
     /// The providers `agents/providers` lists.
     var agentProviders: RemoteAgentProviders
     /// When set, the next action throws it instead of running, as a desktop that refuses it.
@@ -205,16 +209,81 @@ actor FakeAgentSource: AgentSource {
     func send(projectId: String, threadId: String, text: String, frame: RemoteFrameAttachment?) async throws
         -> RemoteThreadSent
     {
+        try await send(projectId: projectId, threadId: threadId, text: text, frame: frame, files: nil)
+    }
+
+    func send(projectId: String, threadId: String, text: String, frame: RemoteFrameAttachment?,
+              files: [RemoteThreadFileAttachment]?) async throws -> RemoteThreadSent
+    {
         try await takeAction()
         guard let thread = thread(projectId, threadId) else { throw Self.noThread }
         actions.append(.send(threadId: threadId, text: text))
         if let frame { sentFrames.append(frame) }
+        if let files { sentFiles.append(contentsOf: files) }
         if thread.isRunning { return RemoteThreadSent(isQueued: true) }
         startedTurns += 1
         let turn = FakeTurn(threadId: threadId, turnId: "sent-\(startedTurns)", at: .now)
         turn.user(text)
         send(turn.events, projectId: projectId, threadId: threadId)
         return RemoteThreadSent(turnId: turn.turnId)
+    }
+
+    func importMaterial(projectId: String, fileURL: URL, name: String?) async throws -> RemoteMaterial {
+        let fileName = name ?? fileURL.lastPathComponent
+        let isImage = ["png", "jpg", "jpeg", "heic", "gif", "webp"].contains(fileURL.pathExtension.lowercased())
+        return RemoteMaterial(
+            id: fileName, name: fileName,
+            mediaType: isImage ? "image/jpeg" : "video/mp4",
+            path: "/projects/\(projectId)/resources/materials/\(fileName)", isImage: isImage)
+    }
+
+    func startExport(projectId: String, scene: String?) async throws -> RemoteExport {
+        let id = "export-\(exports.count + 1)"
+        let export = RemoteExport(
+            exportId: id, projectId: projectId, scene: scene ?? "Main.scene", state: .completed,
+            completedFrames: 30, totalFrames: 30, fileName: "export.mp4", mediaType: "video/mp4", offerId: id,
+            message: nil)
+        exports[id] = export
+        for continuation in exportWatchers.values { continuation.yield(export) }
+        return export
+    }
+
+    func exportStatus(exportId: String) async throws -> RemoteExport {
+        guard let export = exports[exportId] else {
+            throw RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "The export is not available.")
+        }
+        return export
+    }
+
+    func cancelExport(exportId: String) async throws -> RemoteExport {
+        guard let export = exports[exportId] else {
+            throw RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "The export is not available.")
+        }
+        let cancelled = RemoteExport(
+            exportId: export.exportId, projectId: export.projectId, scene: export.scene, state: .cancelled,
+            completedFrames: export.completedFrames, totalFrames: export.totalFrames, message: "Cancelled")
+        exports[exportId] = cancelled
+        return cancelled
+    }
+
+    func exportChanges() async -> AsyncStream<RemoteExport> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream.makeStream(of: RemoteExport.self)
+        exportWatchers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeExportWatcher(id) }
+        }
+        return stream
+    }
+
+    private func removeExportWatcher(_ id: UUID) {
+        exportWatchers[id] = nil
+    }
+
+    func downloadExport(offerId: String, to destination: URL) async throws -> URL {
+        let data = Data("fake exported video".utf8)
+        try data.write(to: destination, options: .atomic)
+        return destination
     }
 
     /// Resolves a waiting permission; one that waits no more is refused with `-32018`, as the desktop does.

@@ -57,6 +57,8 @@ final class RemoteControlClient: RemoteControlStatus {
         for capability in [
             RemoteProjectMethods.capability, RemoteThreadMethods.capability, RemoteThreadMethods.writeCapability,
             RemoteThreadMethods.surfaceCapability, RemoteThreadMethods.frameCapability, RemoteProjectCreateMethods.capability,
+            RemoteMaterialMethods.capability, RemoteExportMethods.capability,
+            RemoteThreadMethods.filesCapability,
             RemoteHostedRepositoryMethods.capability,
             RemoteFileMethods.capability,
             RemotePlaybackMethods.capability, RemoteTimelineMethods.capability,
@@ -171,7 +173,10 @@ final class RemoteControlClient: RemoteControlStatus {
     func agentSource(forHost fingerprint: String?) -> any AgentSource {
         guard let fingerprint else { return EmptyAgentSource() }
         if let source = agentSources[fingerprint] { return source }
-        let source = RemoteAgentSource(connection: hostConnection(for: fingerprint), cache: cache)
+        let fileTransfer = fileTransfer(forHost: fingerprint)
+        let source = RemoteAgentSource(
+            connection: fileTransfer?.connection ?? hostConnection(for: fingerprint), cache: cache,
+            fileTransfer: fileTransfer)
         agentSources[fingerprint] = source
         return source
     }
