@@ -24,6 +24,12 @@ protocol ProjectListSource: Sendable {
 
     /// `projects/create`: creates a project from a template on the host and returns its new entry.
     func createProject(templateId: String, name: String?) async throws -> RemoteProject
+
+    /// `projects/hosted`: the signed-in host account's hosted repositories that are not cloned on the host yet.
+    func hostedRepositories() async throws -> [RemoteHostedRepository]
+
+    /// `projects/hosted/open`: clones the hosted repository on the host when needed, opens its project and returns it.
+    func openHostedRepository(id: String) async throws -> RemoteProjectOpened
 }
 
 extension ProjectListSource {
@@ -32,6 +38,14 @@ extension ProjectListSource {
     }
 
     func createProject(templateId: String, name: String?) async throws -> RemoteProject {
+        throw RemoteProjectsUnsupportedError()
+    }
+
+    func hostedRepositories() async throws -> [RemoteHostedRepository] {
+        throw RemoteProjectsUnsupportedError()
+    }
+
+    func openHostedRepository(id: String) async throws -> RemoteProjectOpened {
         throw RemoteProjectsUnsupportedError()
     }
 }

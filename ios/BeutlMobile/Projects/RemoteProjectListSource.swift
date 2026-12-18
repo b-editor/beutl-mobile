@@ -15,6 +15,13 @@ enum RemoteProjectCreateMethods {
     static let create = "projects/create"
 }
 
+/// The hosted repository methods (`projects.hosted`), which extend `projects`.
+enum RemoteHostedRepositoryMethods {
+    static let capability = "projects.hosted"
+    static let list = "projects/hosted"
+    static let open = "projects/hosted/open"
+}
+
 /// The desktop's Beutl does not list projects to phones; it is older than this app.
 struct RemoteProjectsUnsupportedError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
@@ -158,6 +165,30 @@ actor RemoteProjectListSource: ProjectListSource {
             await cache.saveProjects(merged, host: connection.hostFingerprint)
         }
         return created.project
+    }
+
+    func hostedRepositories() async throws -> [RemoteHostedRepository] {
+        let result = try await call(
+            RemoteHostedRepositoryMethods.list, params: nil,
+            capability: RemoteHostedRepositoryMethods.capability)
+        return try decode(RemoteHostedRepositories.self, from: result, method: RemoteHostedRepositoryMethods.list)
+            .repositories
+    }
+
+    func openHostedRepository(id: String) async throws -> RemoteProjectOpened {
+        let params = try JSONValue.encode(RemoteHostedRepositoryOpenParams(repositoryId: id))
+        let result = try await call(
+            RemoteHostedRepositoryMethods.open, params: params,
+            capability: RemoteHostedRepositoryMethods.capability, retry: false)
+        let opened = try decode(
+            RemoteProjectOpened.self, from: result, method: RemoteHostedRepositoryMethods.open)
+        known.insert(opened.project.id)
+        if let cache {
+            let existing = await cache.loadProjects(host: connection.hostFingerprint) ?? []
+            let merged = [opened.project] + existing.filter { $0.id != opened.project.id }
+            await cache.saveProjects(merged, host: connection.hostFingerprint)
+        }
+        return opened
     }
 
     private enum Event: Sendable {

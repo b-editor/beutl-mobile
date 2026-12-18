@@ -6,6 +6,7 @@ import UIKit
 actor FakeProjectListSource: ProjectListSource {
     private(set) var projects: [RemoteProject]
     private(set) var templates: [RemoteProjectTemplate]
+    private(set) var hosted: [RemoteHostedRepository]
     /// The thumbnail version of each project the fake can draw a picture for.
     private var thumbnailHues: [String: Double]
     private var continuations: [UUID: AsyncStream<RemoteProjectsChanged>.Continuation] = [:]
@@ -20,6 +21,10 @@ actor FakeProjectListSource: ProjectListSource {
     var templateError: (any Error)?
     /// When set, `projects/create` throws it.
     var createError: (any Error)?
+    /// When set, `projects/hosted` throws it.
+    var hostedError: (any Error)?
+    /// When set, `projects/hosted/open` throws it.
+    var openHostedError: (any Error)?
     /// When set, `projects/list` returns this stale list instead of ``projects``.
     private var listOverride: [RemoteProject]?
     private var isHoldingTemplates = false
@@ -29,14 +34,20 @@ actor FakeProjectListSource: ProjectListSource {
     private(set) var templateRequests = 0
     /// Every `projects/create` request, in order.
     private(set) var createRequests: [RemoteProjectCreateParams] = []
+    /// How many times `projects/hosted` was called.
+    private(set) var hostedRequests = 0
+    /// Every `projects/hosted/open` request, in order.
+    private(set) var openHostedRequests: [String] = []
     private var createdProjects = 0
 
     init(
         projects: [RemoteProject], thumbnailHues: [String: Double] = [:],
-        templates: [RemoteProjectTemplate] = FakeProjectListSource.sampleTemplates
+        templates: [RemoteProjectTemplate] = FakeProjectListSource.sampleTemplates,
+        hostedRepositories: [RemoteHostedRepository] = []
     ) {
         self.projects = projects
         self.templates = templates
+        self.hosted = hostedRepositories
         self.thumbnailHues = thumbnailHues
     }
 
@@ -124,6 +135,49 @@ actor FakeProjectListSource: ProjectListSource {
         return project
     }
 
+    func hostedRepositories() async throws -> [RemoteHostedRepository] {
+        hostedRequests += 1
+        if let hostedError { throw hostedError }
+        return hosted
+    }
+
+    func openHostedRepository(id: String) async throws -> RemoteProjectOpened {
+        openHostedRequests.append(id)
+        if let openHostedError { throw openHostedError }
+        guard let repository = hosted.first(where: { $0.id == id }) else {
+            throw FakeSourceError.unknownHostedRepository
+        }
+        hosted.removeAll { $0.id == id }
+        createdProjects += 1
+        let projectName = uniqueName(repository.name)
+        let project = RemoteProject(
+            id: "created-\(createdProjects)", name: projectName,
+            path: "/Users/me/Beutl/\(projectName)/\(projectName).bep",
+            isMissing: false, threadCount: 0, unreadThreadCount: 0, agentState: .idle, isOpen: true,
+            lastEditedAt: Date.now.formatted(.iso8601),
+            scene: RemoteSceneSummary(width: 1920, height: 1080, frameRate: "30/1", duration: 0),
+            thumbnailVersion: nil)
+        projects.insert(project, at: 0)
+        let change = RemoteProjectsChanged(changed: [project], removed: [], order: projects.map(\.id))
+        for continuation in continuations.values {
+            continuation.yield(change)
+        }
+        return RemoteProjectOpened(
+            project: project, joined: false, scenes: [], threads: [], previewScene: nil, moreThreads: nil)
+    }
+
+    private func uniqueName(_ base: String) -> String {
+        let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallback = trimmed.isEmpty ? "Project" : trimmed
+        var candidate = fallback
+        var suffix = 1
+        while projects.contains(where: { $0.name == candidate }) {
+            suffix += 1
+            candidate = "\(fallback)\(suffix)"
+        }
+        return candidate
+    }
+
     /// Changes the fake's projects and sends the change as `projects/changed` does.
     func send(changed: [RemoteProject] = [], removed: [String] = [], order: [String]? = nil) {
         for project in changed {
@@ -153,6 +207,14 @@ actor FakeProjectListSource: ProjectListSource {
 
     func setCreateError(_ error: (any Error)?) {
         createError = error
+    }
+
+    func setHostedError(_ error: (any Error)?) {
+        hostedError = error
+    }
+
+    func setOpenHostedError(_ error: (any Error)?) {
+        openHostedError = error
     }
 
     func setListOverride(_ projects: [RemoteProject]?) {
@@ -202,6 +264,7 @@ enum FakeSourceError: Error {
     case unknownProject
     case noThumbnail
     case unknownTemplate
+    case unknownHostedRepository
 }
 
 extension FakeProjectListSource {
@@ -228,7 +291,13 @@ extension FakeProjectListSource {
         let hues: [String: Double] = [
             "launch-teaser": 0.62, "travel-vlog": 0.05, "podcast-ep12": 0.78, "product-demo": 0.48,
         ]
-        return FakeProjectListSource(projects: sampleProjects(now: now), thumbnailHues: hues)
+        return FakeProjectListSource(
+            projects: sampleProjects(now: now), thumbnailHues: hues,
+            hostedRepositories: [
+                RemoteHostedRepository(
+                    id: "hosted-cloud-short", name: "Cloud Short",
+                    updatedAt: now.addingTimeInterval(-3600).formatted(.iso8601)),
+            ])
     }
 
     /// The projects of ``sample(now:)``.

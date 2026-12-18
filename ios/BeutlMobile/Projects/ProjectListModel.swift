@@ -56,6 +56,13 @@ final class ProjectListModel {
     private(set) var createOutcomeUnknown = false
     /// Projects returned by creation, kept until a later list confirms them or a removal arrives.
     @ObservationIgnored private var pendingCreated: [String: RemoteProject] = [:]
+    /// The account's hosted repositories that are not cloned on the host yet.
+    private(set) var hostedRepositories: [RemoteHostedRepository] = []
+    private(set) var isLoadingHosted = false
+    /// The hosted repository being cloned and opened on the host now.
+    private(set) var openingHostedId: String?
+    /// Why the last hosted repository request failed, until it succeeds or is retried.
+    var hostedError: String?
 
     init(source: any ProjectListSource) {
         self.source = source
@@ -73,6 +80,11 @@ final class ProjectListModel {
 
     /// Lists the projects again.
     func refresh() async {
+        await listProjects()
+        await refreshHostedRepositories()
+    }
+
+    private func listProjects() async {
         do {
             let list = try await source.listProjects()
             var byId = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -95,6 +107,42 @@ final class ProjectListModel {
             if projects.isEmpty {
                 loadState = .failed(error.localizedDescription)
             }
+        }
+    }
+
+    private func refreshHostedRepositories() async {
+        guard !isLoadingHosted else { return }
+        isLoadingHosted = true
+        hostedError = nil
+        defer { isLoadingHosted = false }
+        do {
+            hostedRepositories = try await source.hostedRepositories()
+        } catch is CancellationError {
+        } catch is RemoteProjectsUnsupportedError {
+            hostedRepositories = []
+        } catch is RemoteHostOfflineError {
+        } catch {
+            hostedError = (error as? RemoteRPCError)?.message ?? error.localizedDescription
+        }
+    }
+
+    /// Clones the hosted repository on the host, opens its project and stores it for navigation.
+    func openHostedRepository(_ repository: RemoteHostedRepository) async -> RemoteProject? {
+        guard openingHostedId == nil else { return nil }
+        openingHostedId = repository.id
+        hostedError = nil
+        defer { openingHostedId = nil }
+        do {
+            let opened = try await source.openHostedRepository(id: repository.id)
+            hostedRepositories.removeAll { $0.id == repository.id }
+            storeCreatedProject(opened.project)
+            Task { await refresh() }
+            return opened.project
+        } catch is CancellationError {
+            return nil
+        } catch {
+            hostedError = (error as? RemoteRPCError)?.message ?? error.localizedDescription
+            return nil
         }
     }
 

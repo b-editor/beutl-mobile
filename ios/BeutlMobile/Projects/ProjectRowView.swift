@@ -73,6 +73,65 @@ struct ProjectRowView: View {
     }
 }
 
+/// A hosted repository on the account that is not cloned on the desktop yet.
+struct HostedRepositoryRowView: View {
+    let repository: RemoteHostedRepository
+    let isOpening: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(BeutlTheme.surface)
+                Image(systemName: "icloud")
+                    .font(.title2)
+                    .foregroundStyle(BeutlTheme.textTertiary)
+            }
+            .frame(width: ProjectRowView.thumbnailWidth, height: ProjectRowView.thumbnailWidth * 9 / 16)
+            .overlay {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(BeutlTheme.strokeStrong)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(repository.name)
+                    .font(.headline)
+                    .foregroundStyle(BeutlTheme.textPrimary)
+                    .lineLimit(1)
+                Text("Hosted repository")
+                    .font(.subheadline)
+                    .foregroundStyle(BeutlTheme.textSecondary)
+                HStack(spacing: 8) {
+                    if isOpening {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Cloning on the desktop…")
+                            .foregroundStyle(BeutlTheme.textSecondary)
+                    } else {
+                        Label("Tap to clone and open", systemImage: "arrow.down.circle")
+                            .foregroundStyle(BeutlTheme.accent)
+                    }
+                    Spacer(minLength: 0)
+                    if let updated = ProjectRow.parseDate(repository.updatedAt) {
+                        Text(updated, format: .relative(presentation: .named, unitsStyle: .abbreviated))
+                            .font(.caption)
+                            .foregroundStyle(BeutlTheme.textTertiary)
+                            .lineLimit(1)
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .padding(.top, 2)
+            }
+        }
+        .padding(12)
+        .background(BeutlTheme.surface, in: .rect(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16).strokeBorder(BeutlTheme.stroke)
+        }
+        .contentShape(.rect(cornerRadius: 16))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// The project's threads, with a dot counting the unread ones.
 private struct ThreadCount: View {
     let total: Int
