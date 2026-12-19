@@ -1,84 +1,86 @@
 import SwiftUI
 
-/// The project's preview: the picture the desktop streams, with the playback controls under it, then the timeline
-/// overview filling the space down to `composer`, the agent's composer. The project screen runs the model; it stays
-/// running on the agent screen too (for the shared backdrop) and stops when the project closes or the app goes to the
-/// background.
+/// The project's full preview: the player, the scrubber, the transport with its tools, then the timeline overview
+/// filling the space down to `composer`, the agent's composer. On a phone it opens from the stage over the
+/// conversation; on an iPad it is the pane beside the agent, with no composer of its own.
 ///
-/// With the keyboard up, the composer rises with it and the timeline gives up its room; the player keeps its size.
-/// On a side-by-side layout the agent's own composer is beside it, so `showsComposer` is false there.
-///
-/// The project screen keeps it laid out, inactive, beside the agent, so the swipe between them can slide it in and
-/// move the shared picture to the player's frame, which it reports through `onPlayerFrame`. Until
-/// `liveOpacity` reaches 1 the player draws only its stream over that picture.
+/// With the keyboard up the composer rises with it and the timeline gives up its room; the player keeps its size.
 struct PreviewView<Composer: View>: View {
     let model: PreviewModel
-    var isActive = true
+    /// The project's thumbnail or the stream's latest frame, shown until the stream draws.
+    var still: UIImage?
     /// The desktop is offline: this shows a cached project, so the stream cannot run.
     var isOffline = false
-    /// The preview frame annotation state, when the project screen offers it.
+    /// The frame annotation, when the project screen offers it.
     var annotation: PreviewFrameAnnotation?
     var onAnnotate: (() -> Void)?
     var onAnnotationDone: ((RemoteFrameAttachment?) -> Void)?
-    /// How much of the live video shows over the shared picture.
-    var liveOpacity = 1.0
     /// Whether the bottom composer is shown; false beside the agent on iPad, which has its own composer.
     var showsComposer = true
-    /// Receives the player's frame in global coordinates whenever it moves.
-    var onPlayerFrame: ((CGRect) -> Void)?
     private let composer: Composer
-    @State private var isFullScreen = false
+    @State private var isFullScreen: Bool
     /// The height left for the timeline overview.
     @State private var timelineRoom: CGFloat = 0
-    @State private var contentWidth: CGFloat = 0
+    @State private var contentSize: CGSize = .zero
+    /// The scrubber's and the transport's height, which the player leaves room for.
+    @State private var controlsHeight: CGFloat = 0
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     init(
-        model: PreviewModel, isActive: Bool = true, liveOpacity: Double = 1, startsFullScreen: Bool = false,
-        showsComposer: Bool = true, onPlayerFrame: ((CGRect) -> Void)? = nil, isOffline: Bool = false,
-        annotation: PreviewFrameAnnotation? = nil, onAnnotate: (() -> Void)? = nil,
+        model: PreviewModel, still: UIImage? = nil, startsFullScreen: Bool = false, showsComposer: Bool = true,
+        isOffline: Bool = false, annotation: PreviewFrameAnnotation? = nil, onAnnotate: (() -> Void)? = nil,
         onAnnotationDone: ((RemoteFrameAttachment?) -> Void)? = nil,
         @ViewBuilder composer: () -> Composer
     ) {
         self.model = model
+        self.still = still
         self.composer = composer()
-        self.onPlayerFrame = onPlayerFrame
-        self.isActive = isActive
         self.isOffline = isOffline
         self.annotation = annotation
         self.onAnnotate = onAnnotate
         self.onAnnotationDone = onAnnotationDone
-        self.liveOpacity = liveOpacity
         self.showsComposer = showsComposer
         _isFullScreen = State(initialValue: startsFullScreen)
     }
 
+    /// The player at the scene's aspect ratio across the width, no taller than about half the pane, so a tall scene
+    /// leaves room for the controls under it, and no taller than what the controls leave on a short screen.
+    private var playerSize: CGSize {
+        guard contentSize.width > 0 else { return .zero }
+        let aspect = max(model.aspectRatio, 0.1)
+        var maxHeight = CGFloat.infinity
+        if contentSize.height > 0 {
+            // The spacing above the controls and above the timeline's room, which can shrink to nothing.
+            maxHeight = min(contentSize.height * 0.52, contentSize.height - controlsHeight - Self.spacing * 2)
+        }
+        let width = max(0, min(contentSize.width, maxHeight * aspect))
+        return CGSize(width: width, height: width / aspect)
+    }
+
+    private static var spacing: CGFloat { 14 }
+
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Self.spacing) {
             if let annotation, annotation.isEditing, !isOffline {
                 PreviewFrameAnnotationEditor(annotation: annotation) { attachment in
                     onAnnotationDone?(attachment)
                     if attachment != nil { annotation.isEditing = false }
                 }
+                Spacer(minLength: 0)
             } else {
-                PreviewStage(
-                    model: model, pictureOpacity: liveOpacity, showsStatus: isActive, isOffline: isOffline)
-                    .clipShape(
-                        RoundedRectangle(cornerRadius: ProjectSwitchTransition.playerCornerRadius, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: ProjectSwitchTransition.playerCornerRadius, style: .continuous)
-                            .strokeBorder(BeutlTheme.border)
-                            .opacity(liveOpacity)
-                    }
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onPlayerFrame?($0) }
-                    .layoutPriority(1)
-                PreviewScrubber(model: model)
-                PreviewTransport(
-                    model: model, compact: contentWidth > 0 && contentWidth < 360,
-                    onFullScreen: { isFullScreen = true }, showsResolution: true, onAnnotate: onAnnotate)
+                PreviewPlayer(model: model, still: still, isOffline: isOffline)
+                    .frame(width: playerSize.width, height: playerSize.height)
+                    .frame(maxWidth: .infinity)
+                VStack(spacing: 6) {
+                    PreviewScrubber(model: model)
+                    PreviewTransport(
+                        model: model, compact: contentSize.width > 0 && contentSize.width < 360,
+                        onFullScreen: { isFullScreen = true }, onAnnotate: onAnnotate)
+                }
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { controlsHeight = $0 }
                 PreviewActionError(model: model)
-                // Room that can shrink to nothing, so the keyboard takes it from the timeline and not from the player. The
-                // timeline fills it, and leaves it while it is too short for one row.
+                // Room that can shrink to nothing, so the keyboard takes it from the timeline and not from the
+                // player. The timeline fills it, and leaves it while it is too short for one row.
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .onGeometryChange(for: CGFloat.self, of: \.size.height) { timelineRoom = $0 }
@@ -88,12 +90,11 @@ struct PreviewView<Composer: View>: View {
                                 .frame(maxHeight: .infinity, alignment: .top)
                         }
                     }
-                    .padding(.top, 4)
             }
         }
-        .animation(.easeOut(duration: 0.22), value: model.actionError)
-        .animation(.easeOut(duration: 0.22), value: model.timeline?.scene)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+        .animation(BeutlTheme.appear, value: model.actionError)
+        .animation(BeutlTheme.appear, value: model.timeline?.scene)
+        .onGeometryChange(for: CGSize.self, of: \.size) { contentSize = $0 }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showsComposer {
                 composer
@@ -101,46 +102,47 @@ struct PreviewView<Composer: View>: View {
                     .padding(.bottom, 6)
             }
         }
-        .padding(.horizontal, sizeClass == .regular ? 20 : 12)
-        .padding(.top, 6)
+        .padding(.horizontal, sizeClass == .regular ? 20 : 14)
+        .padding(.top, 8)
         .frame(maxWidth: 1000)
         .frame(maxWidth: .infinity)
         .fullScreenCover(isPresented: $isFullScreen) {
-            PreviewFullScreenView(model: model, isOffline: isOffline)
+            PreviewFullScreenView(model: model, still: still, isOffline: isOffline)
         }
+    }
+}
+
+/// The player: the picture in its scene's aspect ratio, with what the stream is doing over it.
+struct PreviewPlayer: View {
+    let model: PreviewModel
+    var still: UIImage?
+    var isOffline = false
+
+    var body: some View {
+        PreviewStage(model: model, still: still, isOffline: isOffline)
+            .clipShape(.rect(cornerRadius: BeutlTheme.Radius.large, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: BeutlTheme.Radius.large, style: .continuous)
+                    .strokeBorder(BeutlTheme.borderStrong)
+            }
     }
 }
 
 /// The picture in its scene's aspect ratio, with what the stream is doing over it.
 struct PreviewStage: View {
     let model: PreviewModel
-    /// How much of the stream shows. Below 1, or with nothing streamed yet, what is behind the stage shows through:
-    /// the project screen's shared picture.
-    var pictureOpacity: Double?
+    var still: UIImage?
     var showsStatus = true
     var isOffline = false
 
     var body: some View {
-        ZStack {
-            // Holds the stage's size while nothing is drawn on it.
-            Color.clear
-            if let pictureOpacity {
-                if model.picture.isSome {
-                    ZStack {
-                        Color.black
-                        PreviewPictureView(model: model)
-                    }
-                    .opacity(pictureOpacity)
+        StagePicture(preview: model, still: still ?? model.liveFrame, fillsLetterbox: false)
+            .overlay {
+                if showsStatus {
+                    PreviewStatusOverlay(model: model, isOffline: isOffline)
                 }
-            } else {
-                Color.black
-                PreviewPictureView(model: model)
             }
-            if showsStatus {
-                PreviewStatusOverlay(model: model, isOffline: isOffline)
-            }
-        }
-        .aspectRatio(model.aspectRatio, contentMode: .fit)
+            .aspectRatio(model.aspectRatio, contentMode: .fit)
     }
 }
 
@@ -168,47 +170,58 @@ private struct PreviewStatusOverlay: View {
     var body: some View {
         Group {
             if isOffline {
-                VStack(spacing: 8) {
-                    Image(systemName: "moon.zzz")
-                        .font(.title2)
-                        .foregroundStyle(.white.opacity(0.7))
-                    Text("Desktop is offline. Preview is unavailable.")
-                        .font(.footnote)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.white.opacity(0.85))
-                }
+                status(symbol: "moon.zzz.fill", text: String(localized: "Desktop is offline. Preview is unavailable."))
             } else if case .failed(let message) = model.loadState {
                 failure(message)
             } else if case .failed(let message) = model.stream {
                 failure(message)
             } else if model.loadState == .loading || model.stream == .connecting {
-                VStack(spacing: 8) {
+                HStack(spacing: 8) {
                     ProgressView()
+                        .controlSize(.small)
                         .tint(.white)
                     Text("Connecting to the desktop…")
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.8))
                 }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .glassEffect(.regular, in: .capsule)
             }
         }
         .padding(16)
         .animation(.easeOut(duration: 0.2), value: model.stream)
     }
 
-    private func failure(_ message: String) -> some View {
+    private func status(symbol: String, text: String) -> some View {
         VStack(spacing: 8) {
-            Image(systemName: "play.slash")
+            Image(systemName: symbol)
                 .font(.title2)
-                .foregroundStyle(.white.opacity(0.7))
-            Text(message)
-                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.75))
+            Text(text)
+                .font(.footnote.weight(.medium))
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.white.opacity(0.85))
-            Button("Try Again") { model.tryAgain() }
-            .buttonStyle(.glass)
-            .controlSize(.small)
+                .foregroundStyle(.white.opacity(0.9))
         }
+        .padding(16)
+        .background(.black.opacity(0.45), in: .rect(cornerRadius: BeutlTheme.Radius.medium, style: .continuous))
+    }
+
+    private func failure(_ message: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: "play.slash.fill")
+                .font(.title2)
+                .foregroundStyle(.white.opacity(0.75))
+            Text(message)
+                .font(.footnote.weight(.medium))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white.opacity(0.9))
+            Button("Try Again") { model.tryAgain() }
+                .buttonStyle(.beutl(.secondary, size: .compact))
+        }
+        .padding(16)
         .frame(maxWidth: 320)
+        .background(.black.opacity(0.45), in: .rect(cornerRadius: BeutlTheme.Radius.medium, style: .continuous))
     }
 }
 
@@ -218,7 +231,7 @@ struct PreviewActionError: View {
 
     var body: some View {
         if let error = model.actionError {
-            StatusCapsule(text: error, symbol: "exclamationmark.circle", tint: BeutlTheme.missing,
+            StatusCapsule(text: error, symbol: "exclamationmark.circle.fill", tint: BeutlTheme.danger,
                           dismiss: { model.dismissActionError() })
                 .transition(.opacity)
         }
@@ -237,7 +250,7 @@ struct PreviewScrubber: View {
             let _ = context.date
             let last = max(model.lastFrameTime, 1.0 / model.frameRate.framesPerSecond)
             let showsHours = PreviewTimecode.showsHours(duration: model.duration)
-            VStack(spacing: 0) {
+            VStack(spacing: 2) {
                 Slider(
                     value: Binding(get: { min(now, last) }, set: { model.scrub(to: $0) }),
                     in: 0...last,
@@ -251,23 +264,29 @@ struct PreviewScrubber: View {
                 .accessibilityValue(PreviewTimecode.format(now, rate: model.frameRate, showsHours: showsHours))
                 HStack {
                     Text(PreviewTimecode.format(now, rate: model.frameRate, showsHours: showsHours))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(BeutlTheme.textPrimary)
+                    Spacer()
+                    if model.playback != nil {
+                        Text(model.frameRate.label)
+                            .foregroundStyle(BeutlTheme.textTertiary)
+                    }
                     Spacer()
                     Text(PreviewTimecode.format(model.lastFrameTime, rate: model.frameRate, showsHours: showsHours))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(BeutlTheme.textSecondary)
                 }
-                .font(.caption.monospacedDigit())
+                .font(.caption.weight(.medium).monospacedDigit())
                 .accessibilityHidden(true)
             }
         }
     }
 }
 
-/// Resolution, frame step, play and pause, and full screen.
+/// Frame step, play and pause in the middle; the resolution on the leading side; marking a frame and full screen on
+/// the trailing side. The playback buttons stay centred whatever the sides hold.
 struct PreviewTransport: View {
     let model: PreviewModel
-    /// Lays the controls out in two rows when the pane is too narrow for the resolution and full screen buttons at
-    /// the ends of the playback buttons, as in the iPad split view's preview pane.
+    /// Puts the tools on a row of their own when the pane is too narrow for them beside the playback buttons, as in
+    /// the iPad split view's preview pane.
     var compact = false
     /// Nil hides the full screen button, as in full screen.
     var onFullScreen: (() -> Void)?
@@ -278,31 +297,22 @@ struct PreviewTransport: View {
     var body: some View {
         Group {
             if compact {
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        if showsResolution { PreviewResolutionMenu(model: model) }
+                VStack(spacing: 10) {
+                    HStack(spacing: 10) {
+                        leading
                         Spacer(minLength: 0)
-                        HStack(spacing: 8) {
-                            annotateButton
-                            fullScreenButton
-                        }
+                        trailing
                     }
                     playbackButtons
-                        .frame(maxWidth: .infinity)
                 }
             } else {
-                HStack(spacing: 8) {
-                    if showsResolution { PreviewResolutionMenu(model: model) }
-                    Spacer(minLength: 0)
-                    HStack(spacing: 8) {
-                        annotateButton
-                        fullScreenButton
-                    }
-                }
-                // The row's height is the play button's, also when nothing sits at its ends, as in full screen.
-                .frame(minHeight: 52)
-                .overlay {
+                HStack(spacing: 10) {
+                    leading
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     playbackButtons
+                        .fixedSize()
+                    trailing
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
         }
@@ -310,28 +320,34 @@ struct PreviewTransport: View {
     }
 
     @ViewBuilder
-    private var fullScreenButton: some View {
-        if let onFullScreen {
-            Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", action: onFullScreen)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .accessibilityLabel("Full Screen")
+    private var leading: some View {
+        if showsResolution {
+            PreviewResolutionMenu(model: model)
         }
     }
 
-    @ViewBuilder
-    private var annotateButton: some View {
-        if let onAnnotate {
-            Button("Mark Frame", systemImage: "rectangle.dashed", action: onAnnotate)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .disabled(model.stream != .live || model.liveFrame == nil)
-                .accessibilityLabel("Mark Frame")
+    private var trailing: some View {
+        HStack(spacing: 10) {
+            if let onAnnotate {
+                Button("Mark Frame", systemImage: "viewfinder", action: onAnnotate)
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: 42, height: 42)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .disabled(model.stream != .live || model.liveFrame == nil)
+                    .accessibilityLabel("Mark Frame")
+            }
+            if let onFullScreen {
+                Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", action: onFullScreen)
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 42, height: 42)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Full Screen")
+            }
         }
+        .buttonStyle(.plain)
+        .foregroundStyle(BeutlTheme.textPrimary)
     }
 
     private var playbackButtons: some View {
@@ -340,9 +356,9 @@ struct PreviewTransport: View {
                 Task { await model.step(by: -1) }
             }
             .labelStyle(.iconOnly)
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .controlSize(.large)
+            .font(.system(size: 17, weight: .semibold))
+            .frame(width: 46, height: 46)
+            .glassEffect(.regular.interactive(), in: .circle)
             .buttonRepeatBehavior(.enabled)
             .accessibilityLabel("Previous Frame")
 
@@ -350,10 +366,11 @@ struct PreviewTransport: View {
                 Task { await model.togglePlay() }
             }
             .labelStyle(.iconOnly)
-            .font(.title2)
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.circle)
-            .controlSize(.extraLarge)
+            .font(.system(size: 24, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 62, height: 62)
+            .background(BeutlTheme.accent, in: .circle)
+            .shadow(color: BeutlTheme.accent.opacity(0.45), radius: 14, y: 4)
             .contentTransition(.symbolEffect(.replace))
             .keyboardShortcut(.space, modifiers: [])
             .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
@@ -362,12 +379,14 @@ struct PreviewTransport: View {
                 Task { await model.step(by: 1) }
             }
             .labelStyle(.iconOnly)
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .controlSize(.large)
+            .font(.system(size: 17, weight: .semibold))
+            .frame(width: 46, height: 46)
+            .glassEffect(.regular.interactive(), in: .circle)
             .buttonRepeatBehavior(.enabled)
             .accessibilityLabel("Next Frame")
         }
+        .buttonStyle(.plain)
+        .foregroundStyle(BeutlTheme.textPrimary)
     }
 }
 
@@ -392,12 +411,20 @@ struct PreviewResolutionMenu: View {
                 }
             }
         } label: {
-            Label(Self.name(model.playback?.resolution ?? .full), systemImage: "aspectratio")
-                .font(.subheadline.weight(.medium))
+            HStack(spacing: 5) {
+                Text(Self.name(model.playback?.resolution ?? .full))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(BeutlTheme.textSecondary)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(BeutlTheme.textPrimary)
+            .padding(.horizontal, 14)
+            .frame(height: 42)
+            .glassEffect(.regular.interactive(), in: .capsule)
         }
-        .buttonStyle(.glass)
-        .controlSize(.large)
         .accessibilityLabel("Resolution")
+        .accessibilityValue(Self.name(model.playback?.resolution ?? .full))
     }
 
     static func name(_ resolution: RemotePlaybackResolution) -> String {
@@ -420,6 +447,7 @@ enum PreviewSceneName {
 /// The picture filling the screen. A tap shows or hides the controls; while playing they hide by themselves.
 struct PreviewFullScreenView: View {
     let model: PreviewModel
+    var still: UIImage?
     var isOffline = false
     @Environment(\.dismiss) private var dismiss
     @State private var showsControls = true
@@ -428,7 +456,7 @@ struct PreviewFullScreenView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            PreviewStage(model: model, isOffline: isOffline)
+            PreviewStage(model: model, still: still, isOffline: isOffline)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { setControls(!showsControls) }
@@ -459,15 +487,17 @@ struct PreviewFullScreenView: View {
             HStack(spacing: 10) {
                 Button("Close", systemImage: "xmark") { dismiss() }
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
                 if let playback = model.playback {
                     Text(PreviewSceneName.of(playback.scene))
                         .font(.headline)
                         .lineLimit(1)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 16)
+                        .frame(height: 44)
                         .glassEffect(.regular, in: Capsule())
                 }
                 Spacer()
@@ -475,14 +505,14 @@ struct PreviewFullScreenView: View {
             }
             Spacer()
             PreviewActionError(model: model)
-            VStack(spacing: 8) {
+            VStack(spacing: 10) {
                 PreviewScrubber(model: model)
                 PreviewTransport(model: model, onFullScreen: nil, showsResolution: false)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 12)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+            .padding(.bottom, 14)
+            .glassEffect(.regular, in: .rect(cornerRadius: BeutlTheme.Radius.extraLarge, style: .continuous))
             .frame(maxWidth: 640)
             .simultaneousGesture(TapGesture().onEnded { scheduleHide() })
         }

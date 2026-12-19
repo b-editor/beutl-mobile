@@ -1,8 +1,7 @@
 # Beutl Mobile — Design Spec
 
-Status: design reference for the iOS/iPadOS client, written from the shipped app and the concept mock.
-Shipped behaviour is described from the implementation; sections marked **Planned** are the mock's remaining
-proposals and are not implemented yet.
+Status: design reference for the iOS/iPadOS client, written from the shipped app. Every rule here describes the
+implementation; if a component differs from a rule, fix the component or amend this spec in the same PR.
 
 Related documents:
 
@@ -13,112 +12,103 @@ Related documents:
 ## 1. Product intent
 
 Beutl Mobile is a companion for the agent in Beutl, the desktop video editor. It lets the user keep an eye on an
-edit from the phone, talk to the agent, and check the live picture while away from the desk. It is not a second
+edit from the phone, talk to the agent, and watch the live picture while away from the desk. It is not a second
 editor: editing, timeline changes and exports stay on the desktop.
 
 ### Principles
 
-1. **The project is the context.** The screen always says which desktop, project and thread are being shown.
-2. **The picture is one shared object.** The agent screen's blurred backdrop and the preview's player are the same
-   frame layer. Moving between them changes what that layer means, not which layer is on screen.
-3. **Agent first, preview one gesture away.** On iPhone the agent conversation is the home of a project; the preview
-   is reached by a horizontal swipe or the Agent / Preview control. On iPad both are visible together.
-4. **Live, not reloaded.** Project lists, thread lists, the transcript, the preview stream and playback state follow
-   the desktop's live notifications. Offline, the last known copy is explicitly marked and read-only.
-5. **Quiet surfaces, clear actions.** Dark, translucent surfaces sit over the project's picture. Accent is reserved
-   for the current choice and primary actions; amber and red are reserved for attention and danger.
-6. **Native iOS 26.** The app uses SwiftUI, Liquid Glass bars and controls, SF Symbols, system typography, system
-   share / authentication sheets, VoiceOver, Dynamic Type and Reduce Motion.
+1. **The project is the context.** Every screen says which desktop, project and thread it shows, and a project's
+   screen takes on the colours of its picture.
+2. **Ask, and watch it happen.** The project's live picture stays on screen above the conversation, so an edit the
+   user asks for can be seen while the agent makes it. The full preview is one tap away and zooms out of that
+   picture.
+3. **Attention first.** What waits for the user — an approval, a question, a desktop that needs this phone approved —
+   is the loudest thing on screen. Amber marks waiting for the user, blue marks the agent at work, red marks
+   errors and destructive choices.
+4. **Live, not reloaded.** Project lists, thread lists, the transcript, the stream and playback follow the desktop's
+   live notifications. Offline, the last known copy is explicitly marked and read-only.
+5. **Quiet surfaces, clear actions.** Dark surfaces with hairlines carry the content; Liquid Glass is reserved for
+   controls that float over content or a picture. One primary action per card.
+6. **Native iOS 26.** SwiftUI, Liquid Glass controls, SF Symbols, system typography, system share and authentication
+   sheets, VoiceOver, Dynamic Type and Reduce Motion.
 
 ### Platform
 
 - iOS and iPadOS 26 or later, dark appearance only (`preferredColorScheme(.dark)`).
-- iPhone is the primary one-pane experience; iPad (regular horizontal size class) uses a two-pane layout.
-- Landscape and portrait, all supported iPhone and iPad sizes, keyboard and pointer trackpad on iPad.
+- iPhone in portrait is the primary experience. Where the screen is wide enough (720 pt or more: an iPad in
+  landscape or without its sidebar, a phone held sideways), the project's conversation and full preview sit side by
+  side.
 - Localisation: all user-facing copy is English source strings prepared for `String(localized:)`; layout tolerates
   longer translations and Dynamic Type.
 
 ## 2. Foundations
 
-### 2.1 Colour — Beutl DarkBorder
+The tokens live in [`BeutlTheme`](../ios/BeutlMobile/DesignSystem/BeutlTheme.swift) and the shared components in
+[`Components.swift`](../ios/BeutlMobile/DesignSystem/Components.swift). Screens compose these instead of styling raw
+shapes.
 
-The app matches Beutl's default DarkBorder theme. Tokens live in
-[`BeutlTheme`](../ios/BeutlMobile/Account/BeutlTheme.swift):
+### 2.1 Colour
+
+The neutrals match Beutl's default DarkBorder theme on the desktop; the accent is Beutl's blue.
 
 | Token | Value | Use |
 | --- | --- | --- |
-| Accent | `#2563EB` | selected controls, primary actions, online / active emphasis, unread count |
-| Background | `#0E0E0F` | app background; opaque scrim over the shared picture |
-| Surface | `#17181A` | project cards, host banner, cards on top of the backdrop |
-| Border | white 9% | hairlines, card strokes, player outline |
-| Stroke strong | `#333437` | thumbnail stroke, stronger card border |
-| Stroke | `#222327` | dividers, subtle borders |
-| Text primary | `#EAEBED` | titles, body on surfaces |
-| Text secondary | `#9FA0A4` | supporting copy, unselected controls |
-| Text tertiary | `#63656A` | metadata, idle labels |
-| Online | `#22C55E` | online status dot |
-| Warning / attention | `#F59E0B` | waiting states, approvals, control-off |
-| Missing / danger | `#EF4444` | errors, destructive choices, missing projects |
+| `accent` | `#2563EB` | primary actions, the current choice, selection, the play button |
+| `accentBright` | `#5B95F9` | accent text and glyphs on dark surfaces; the working state |
+| `background` | `#0E0E0F` | app background |
+| `surface` | `#17181A` | cards, the timeline overview, code blocks |
+| `surfaceRaised` | `#1F2023` | content raised on a card: fields, option rows, the work log's discs |
+| `surfaceHigh` | `#2A2B2F` | the user's bubble, secondary buttons |
+| `border` | white 8% | hairlines around cards |
+| `borderStrong` | white 14% | hairlines around pictures: the stage and the player |
+| `stroke` | `#222327` | dividers, the work log's line |
+| `textPrimary` / `textSecondary` / `textTertiary` | `#EAEBED` / `#9FA0A4` / `#6B6D72` | text levels |
+| `online` | `#22C55E` | a desktop online, completed plan steps, a finished export |
+| `attention` | `#F5A524` | approvals, control from a phone turned off, untrusted |
+| `danger` | `#EF4444` | errors, destructive choices, missing projects |
 
-Conversation surfaces use the system's translucent `.fill.quaternary` over the blurred frame rather than an opaque
-card, so the project remains visible through the conversation. The preview stage is black behind the stream.
-
-Scrim over the shared picture on the agent screen:
-
-| Layer | Value at agent (`p = 0`) | Value at preview (`p = 1`) |
-| --- | --- | --- |
-| Base dim (`BeutlTheme.background`) | opacity `1` | opacity `0` |
-| Vertical gradient | `black 0.42 → 0.58 → 0.72`, multiplied by scrim | hidden |
-| Picture blur | `9 pt` (before scaling) | `0 pt` |
-| Picture saturation | `1.25` | `1.0` |
+Status colours are never the only signal: a symbol and a label always go with them.
 
 ### 2.2 Typography
 
 - System font (San Francisco); no custom type faces.
-- Navigation titles use inline navigation titles with a title menu; project list uses the large navigation title.
-- Hierarchy: headline for project names and row titles; subheadline for supporting details and section headers;
-  footnote/caption for metadata, capsules and chips; title2/title3.bold for sign-in and request-card headlines.
-- Numbers that align in columns (times, timecodes, durations, frame rates) use `.monospacedDigit()`.
-- Markdown in messages, descriptions and question text uses the shared `MarkdownView`.
-- Code blocks and generated UI use the translucent quaternary surface and corner radius 20.
-- Minimum touch target: 44 × 44 pt; icon-only buttons always carry an accessibility label.
+- The project list uses the large navigation title; section headers are `title3.bold` with the count in tertiary.
+- Card titles use `headline`; supporting copy `subheadline`/`footnote` in secondary; metadata `caption` in tertiary.
+- Eyebrows over cards (`Eyebrow`): `caption.bold`, uppercase, tracking 0.6, with a leading symbol.
+- Numbers that align or tick (times, timecodes, counts, frame rates) use `.monospacedDigit()`.
+- Markdown in messages, descriptions and questions uses the shared `MarkdownView`.
 
-### 2.3 Shape, materials and spacing
+### 2.3 Shape, spacing and motion tokens
 
-| Element | Corner radius | Notes |
+| Token | Value | Use |
 | --- | --- | --- |
-| Project card | 16 | surface; 1 pt stroke; attention stroke at 45% amber when waiting |
-| Host status banner | 14 | surface; 1 pt border; 14 pt padding |
-| Thumbnail | 10 | 112 × 63 pt in project rows |
-| Player and shared picture landing | 14 | player outline 1 pt border |
-| Conversation user bubble | 20 | quaternary fill; max 85% of feed width; 14 × 10 pt padding |
-| Request card / question option | 16 | translucent card; selected accent border/tint |
-| Timeline overview | 20 | quaternary surface, no border |
-| Composer capsule / card | 24 / 30 | Liquid Glass; continuous corners |
-| Status capsule | 22 | Liquid Glass pill; min height 44 pt |
+| `Radius.small` | 10 | chips, small thumbnails, image outputs |
+| `Radius.medium` | 14 | grid thumbnails, fields, option rows, detail boxes |
+| `Radius.large` | 20 | cards, the player, the timeline overview |
+| `Radius.extraLarge` | 28 | the full-screen control panel |
+| Page margin | 16 phone / 20 iPad | `BeutlTheme.margin(_:)` |
+| `BeutlTheme.appear` | `smooth(duration: 0.28)` | cards, capsules and chips that come and go |
+| `BeutlTheme.morph` | `spring(duration: 0.38, bounce: 0.12)` | controls that change shape: the stage |
 
-Spacing and widths:
+All corners are continuous. The minimum touch target is 44 × 44 pt; icon-only buttons always carry an accessibility
+label.
 
-- Screen horizontal padding: 16 pt on phone, 20 pt on iPad for transcript content.
-- Preview content: 12 pt horizontal phone / 20 pt iPad, top 6 pt, content max width 1000 pt.
-- Transcript content: max width 960 pt on iPad, otherwise full width; top/bottom padding 12 pt.
-- Project grid: horizontal padding 16 pt, bottom 24 pt, column gap and row spacing 12–14 pt; phone columns are
-  adaptive with a 360 pt minimum, so landscape shows two columns.
-- iPad project sidebar: minimum 320 pt, ideal 380 pt, maximum 440 pt.
-- Composer: +/- 44 pt button targets, 32 pt circular send target inside a 44 pt hit area; card text inset
-  14 top / 18 leading / 6 bottom / 18 trailing; compact model control width 54 pt.
-- Glass materials: `.buttonStyle(.glass)` for secondary round/icon controls, `.glassProminent` for the primary
-  action, `.glass` capsules for chips and status; the Agent / Preview segmented control hides its extra shared
-  background so it stays a single capsule.
+### 2.4 Components
 
-### 2.4 Layout language
-
-- Cards and controls float over the frame on the agent and preview screens. There is no full-screen opaque
-  container over the picture behind the agent.
-- The bottom inset on both agent and preview screens is the action area: requests, status capsules, composer. Content
-  scrolls behind it, with a gradient fade to background so text never collides with the glass.
-- iPhone navigation is a single stack (projects → project screen). iPad is a split view with the project list as the
-  sidebar and the chosen project in the detail column.
+| Component | What it is |
+| --- | --- |
+| `beutlCard(radius:fill:stroke:)` | A filled rounded rectangle with a hairline; the base of every card |
+| `BeutlButtonStyle` | Capsule buttons by role — `primary` (accent), `secondary` (`surfaceHigh` + hairline), `destructive` (red 14% fill, red label) — and size: `regular` (44 pt, body), `medium` (44 pt, subheadline), `compact` (34 pt, subheadline). Pressed: scale 0.97 |
+| `CardButtonStyle` | A tappable card that sinks to 0.975 and dims a little under the finger |
+| `BusyLabel` | A button label that becomes a spinner while its action runs, keeping the button's size |
+| `EqualWidthRow` | Buttons side by side at the widest one's width; inside `ViewThatFits` it falls back to a stack before any label would be cut |
+| `Eyebrow`, `SectionHeader` | Card eyebrows and section titles with counts |
+| `AgentStatePill` | Over a picture: Working (pulsing dot, white on dark), Needs approval (hand, black on amber), Idle (moon) |
+| `PulseDot`, `WorkingBar`, `Shimmer` | Live motion: a breathing dot, an indeterminate light along a 2 pt bar, a sweep across running text. All still with Reduce Motion |
+| `StatusDot` | A desktop's presence; green with a halo when online |
+| `IconTile` | A symbol in a tinted rounded square, as banners, steps and empty states lead with |
+| `StatusCapsule` | A glass capsule about the screen: an error (dismiss), a failed catch-up (Try Again), queued messages, offline |
+| `EmptyStateView` | A centred icon tile, title, message and actions for loading failures and empty states |
 
 ## 3. Navigation model
 
@@ -127,526 +117,428 @@ Signed out
   └─ Sign in with Beutl (system browser session)
 
 Signed in
-  └─ Projects (host switcher + project list)
-       ├─ Host menu: switch desktop, refresh devices, sign out
+  └─ Projects (desktop menu, +, search)
+       ├─ Desktop menu: switch desktop, refresh, sign out
+       ├─ New Project sheet
        └─ Project screen
-            ├─ iPhone: Agent ⇄ Preview (swipe or segmented control)
-            │     ├─ Thread / New Thread
-            │     ├─ Preview + timeline + composer
-            │     └─ Full-screen preview
-            └─ iPad: sidebar | Agent + Preview side by side
-                  ├─ Thread / New Thread / scenes via combined title menu
-                  └─ Preview pane + full-screen preview
+            ├─ Phone upright (< 720 pt): stage over the conversation
+            │     ├─ Title → Threads sheet (switch, New Thread)
+            │     ├─ ⋯ → New Thread, Threads, Open Preview, Scene, Export Video
+            │     ├─ Stage tap → Full preview (zooms out of the stage)
+            │     │     ├─ Mark Frame → annotation → attachment on the composer
+            │     │     └─ Full screen player
+            │     └─ Composer + → Photos or Videos, Mark an Area of the Frame
+            └─ Wide (≥ 720 pt): conversation | full preview side by side
 ```
 
-- The chosen desktop and project route survive re-renders and size-class changes. Going back to the project list
-  keeps the selected desktop.
-- A project stays open on the desktop while the phone is on its agent screen, preview screen or switching between
-  them. Leaving the project screen closes this phone's hold on the project.
-- The host menu is always reachable from the project list toolbar; the project title menu switches threads (agent)
-  or scenes (preview), and creates a new thread.
+- On an iPad, `NavigationSplitView` shows the project list as the sidebar (min 320 / ideal 380 / max 440 pt) and the
+  chosen project in the detail column, or "No Project Selected". On a phone the same `path` state pushes it, so a
+  project stays open when the window changes width.
+- The project is held open on the desktop while its screen is shown; leaving the screen closes this phone's hold.
+- The stream runs while the project is open and the app is in the foreground, at `full` quality: the picture is
+  always shown sharp, on the stage or in the preview pane.
 
-## 4. Shared frame layer and Agent ⇄ Preview transition
+## 4. The stage
 
-This is the defining motion of the app. The implementation is
-[`ProjectSwitchTransition`](../ios/BeutlMobile/Agent/ProjectSwitchTransition.swift) and
-[`AgentBackdropView`](../ios/BeutlMobile/Agent/AgentBackdrop.swift).
+The stage is the project's live picture over its conversation on a phone held upright. Implementation:
+[`ProjectStage`](../ios/BeutlMobile/Agent/ProjectStage.swift), sized by `ProjectStageLayout` (unit-tested).
 
-### One picture, two meanings
+### Picture
 
-- The picture is the project's current frame. While the preview stream is running, its latest decoded frame is
-  preferred; until then the project's desktop-rendered thumbnail is shown. Both are decoration behind the agent and
-  the stand-in for the stream on the preview.
-- The picture sits below the navigation bar and below all content (`.ignoresSafeArea()`), is non-interactive and is
-  hidden from accessibility.
-- At progress `p = 0` (agent) the picture covers the whole screen behind the agent, blurred, slightly saturated, and
-  dimmed by the scrim and the vertical readability gradient. At `p = 1` (preview) the same picture sits sharp in the
-  player's rectangle at its final corner radius; the live video fades in over it.
+- The desktop's stream once its first frame arrives; until then, and offline, the stream's latest frame or the
+  project's thumbnail (`projects/thumbnail`) stands in. The live video fades in over the still (`easeOut 0.35`).
+- The picture keeps the scene's aspect ratio; bars a different shape leaves are filled with the still, blurred
+  (28 pt, 50% opacity).
+- One picture view moves between the stage's sizes, so folding never restarts the stream.
 
-### Transition values
+### Sizes
 
-`p` is clamped to `0...1`. Every property is a continuous function of `p`; nothing is keyframed separately.
-
-| Property | Formula |
+| Size | Layout |
 | --- | --- |
-| Picture scale | `cover + (1 - cover) · p`, where `cover` is the scale that fills the screen |
-| Picture offset | `(screenCentre - playerCentre) · (1 - p)` |
-| Picture blur | `9 · (1 - p)` pt before scaling |
-| Picture saturation | `1.25 - 0.25 · p` |
-| Picture corner radius | `14 · p` pt |
-| Scrim opacity | `1 - p` |
-| Agent content x | `-screenWidth · p` |
-| Agent content opacity | `1 - 0.6 · p` |
-| Preview x | `screenWidth · (1 - p)` |
-| Preview opacity | `0.4 + 0.6 · p` |
-| Live video opacity over picture | `clamp((p - 0.9) / 0.1, 0...1)` |
-| Player corner radius | `14` pt |
+| Open (`regular`) | Full width minus 12 pt margins; height is the scene at that width, held between 150 pt and 34% of the screen's height. Corner radius 22, `borderStrong` hairline |
+| Folded (`mini`) | A 64 pt bar on `surface`: the picture in a box 48 pt tall at 8 pt inset, its width following the scene between 1:1 and 16:9; then the scene's name and the timecode (Connecting…, or Try Again once the attempt failed); play/pause; an unfold chevron |
 
-Reference numbers: blur `9 pt → 0`; saturation `1.25 → 1`; scrim `1 → 0`; live takeover above `p = 0.9`.
+The open stage carries, over a bottom gradient: a status chip at the top-leading corner (Connecting…, Try Again on
+failure, Desktop is offline), a glass play/pause circle and a glass timecode capsule (`0:12 / 0:45`) at the bottom
+left, an Open Preview glass circle at the bottom right, and a 2 pt line along the bottom edge for the playhead's share
+of the scene. Only the shown size's controls exist, so the hidden ones are neither tapped nor read out.
 
-### Gesture and settle
+### Behaviour
 
-- Swipe right-to-left on the agent goes to the preview; swipe left-to-right on the preview goes back.
-- One-finger horizontal pan follows the finger. It begins only for a mostly horizontal drag towards the other
-  screen; vertical scrolls and wrong-direction drags do not start it.
-- It does not start within 28 pt of the screen's left edge (system back swipe), requires the navigation controller's
-  back gestures to fail first, and yields to text fields/text views, sliders (the scrubber), horizontal scroll views
-  whose content is wider than the viewport (timeline overview, code blocks, tables) and two-finger pinch.
-- On release, horizontal velocity faster than 400 pt/s (0.4 pt/ms) commits in that direction; otherwise it settles
-  on the nearer end. The settle is `0.42 s` on `cubic-bezier(0.2, 0.8, 0.2, 1)`.
-- The Agent / Preview segmented control plays the same settle. Choosing Agent commits when the settle finishes, so a
-  swipe dragged back does not change the shown screen. The stream does not wait for the choice: `PreviewModel.run()`
-  starts for a connected foreground project as soon as the project is loaded, and selecting Preview raises the stream
-  to full quality.
-- On iPhone the preview view stays laid out beside the agent, so the player's frame and playback metadata are ready
-  before the transition. The stream runs while the project is open and the app is in the foreground, including on the
-  agent screen, and closes when the project closes or the app leaves the foreground.
-- While on the agent, the stream runs at desktop `background` quality and feeds the blurred backdrop; on the preview
-  (and always on iPad) it runs at `full` quality.
-- **Reduce Motion:** nothing slides. The two end states cross-fade: the picture at `p=0` fades out while the picture
-  at `p=1` fades in; agent/preview opacity cross-fades in place.
-- **VoiceOver:** the picture layer is decorative; focus moves to the active pane's controls/feed. The segmented
-  control exposes Agent and Preview as a single control.
+- Tap: opens the full preview, which zooms out of the stage (`matchedTransitionSource` +
+  `navigationTransition(.zoom)`).
+- Drag up further than 36 pt, or flick upwards faster than 500 pt/s: folds. Down: opens. A short slow drag, or one
+  that goes more sideways than up or down, keeps the size.
+- A play, pause or scene switch the desktop refuses says why in a status capsule under the stage, folded or not.
+- While the keyboard is up the stage is folded, and it returns to the user's size when the keyboard goes away.
+- Changes use `BeutlTheme.morph`; with Reduce Motion, `easeOut(duration: 0.2)`.
+
+### The project's light
+
+Behind the whole project screen, `AmbientBackdrop` draws the same picture blurred (70 pt), saturated (1.5) and at 50%
+opacity across the top 62% of the screen, fading to the background. Every project's screen takes on its own colours,
+with nothing but the plain background behind the conversation's text. It is decorative and hidden from
+accessibility.
 
 ## 5. Screens
 
-### 5.1 Sign in and host switcher
+### 5.1 Sign in
 
-#### Sign in
-
-Shown while signed out:
-
-- Centered Beutl mark 88 × 88 pt, corner radius 20.
-- Title: “Control Beutl from your phone”.
-- Supporting copy: “Sign in with the Beutl account you use on your desktop, then approve this device in Beutl.”
-- Bottom: primary “Sign in with Beutl” button (progress while the browser sheet is open), error text in warning
-  colour when sign-in fails/cancels, and the server host in caption/tertiary text.
-- Content max width 440 pt, padding 24 pt.
+- A breathing accent glow behind the Beutl mark (92 pt, radius 24, accent shadow), still with Reduce Motion.
+- Title "Your edit, in your pocket" (`largeTitle.bold`), and "Talk to the agent in Beutl on your desktop and watch the
+  project change live, wherever you are."
+- A card of three numbered steps with icon tiles: Sign in with Beutl; Approve this phone (check the fingerprint);
+  Ask, and watch it happen.
+- Bottom, over a fade: the sign-in error in attention colour, "Sign in with Beutl" (primary, full width, spinner while
+  the browser session is open), the server's host in caption tertiary. Content max width 460 pt.
 - Sign-in uses `ASWebAuthenticationSession`; tokens stay in the Keychain and refresh automatically.
 
-#### Host switcher
+### 5.2 Desktop menu and status banner
 
-At the top-leading edge of the project list, a Liquid Glass menu labelled with:
+The project list's leading toolbar item is the desktop menu: a status dot (green with a halo online, tertiary
+offline), the desktop's name and a chevron.
 
-```text
-● Studio Mac   ⌄              ● green = online
-                              ● grey = offline / last seen
-```
+1. **Desktops**: one row per account host with its name and `Online · macOS 26.2 · 1.3.0` or
+   `Last seen 3 hours ago · Windows 11 · 1.3.0`; a checkmark on the current one. Online hosts first, then by last seen;
+   hosts online on the relay but missing from the device list still appear. "Loading…" / "No desktops yet".
+2. **Refresh** and **Sign Out** (destructive), under the account's name.
 
-Menu content:
+The status banner sits at the top of the list's content while the chosen desktop cannot be controlled. It is a card
+with an `IconTile`, a title and a message, tinted by its state (gradient from the tint at 10% into `surface`, tint
+22% hairline), max width 640 pt:
 
-1. **Desktops** section, one row per account host: desktop name and subtitle
-   `Online · macOS 26.2 · 1.3.0` or `Last seen 3 hours ago · Windows 11 · 1.3.0`; checkmark on the current desktop.
-   Online hosts sort first, then by last seen. Hosts online on the relay but missing from the device list still
-   appear. Offline desktops remain listed.
-2. **Refresh** (arrow.clockwise) refetches the account's devices and updates online state from the relay.
-3. **Sign Out** (destructive, rectangle.portrait.and.arrow.right), under the account profile header when available.
+| State | Symbol / tint | Title |
+| --- | --- | --- |
+| No desktops | `desktopcomputer`, secondary | No desktops yet |
+| Waiting for approval | `lock.shield.fill`, accent | Waiting for approval on <name> — with the fingerprint chip |
+| Control from a phone off | `hand.raised.fill`, attention | Control from a phone is off on <name> |
+| Untrusted | `xmark.shield.fill`, attention | <name> does not trust this device — with the fingerprint chip |
+| Offline | `moon.zzz.fill`, secondary | <name> is offline — showing saved projects and threads |
 
-States:
+The fingerprint chip shows this phone's short fingerprint (16 characters in four groups, monospaced, selectable) with
+a key symbol; VoiceOver reads the full fingerprint.
 
-- Loading: “Loading…” in the Desktops section.
-- Empty: “No desktops yet”.
-- Selecting a host remembers its fingerprint and reconnects the sources to that host. The project screen follows
-  the selected host.
-
-#### Host status banner
-
-An inline card at the top of the project list, visible when the selected host cannot be used for live control:
-
-| State | Symbol / tint | Title | Message |
-| --- | --- | --- | --- |
-| No desktops | `desktopcomputer`, secondary | “No desktops yet” | Turn on Control from a phone in Beutl on the desktop |
-| Waiting for approval | `lock.shield`, accent | “Waiting for approval on <name>” | Allow this device on the desktop; show this phone's short fingerprint in monospaced grouped groups (16 chars, four groups) |
-| Control from a phone off | `hand.raised`, warning | “Control from a phone is off on <name>” | Turn it on in Beutl's Account settings on the desktop |
-| Untrusted | `xmark.shield`, warning | “<name> does not trust this device” | Desktop denied this device; restart Beutl on the desktop; fingerprint shown |
-| Offline | `moon.zzz`, secondary | “<name> is offline” | Showing saved projects and threads; open Beutl to control it; last-seen summary |
-| Connected | — | hidden | — |
-
-The banner has a 28 pt symbol column, subheadline semibold title, footnote secondary message, optional monospaced
-fingerprint chip, 14 pt padding, surface fill, 14 pt corner radius, max width 640 pt. It sits in the top safe area
-inset of the project list.
-
-### 5.2 Project list
+### 5.3 Project list
 
 ```text
 ┌──────────────────────────────┐
-│ ● Studio Mac ⌄               │  host menu (leading toolbar)
-│ Projects                     │  large navigation title
-│ [ Search projects        ]   │  search
-│ ┌ host status banner ──────┐ │  only when needed
+│ ● Studio Mac ⌄           (+) │
+│ Projects                     │
+│ ┌ status banner ───────────┐ │  only when needed
+│ Agents at Work 2             │
+│ ┌──────────────────────────┐ │
+│ │✋ Needs approval    💬2 ②│ │  active tile: the picture across the card
+│ │                          │ │
+│ │ Kyoto Travel Vlog        │ │
+│ │ Waiting for your approval│ │
 │ └──────────────────────────┘ │
-│ Agents at Work  2            │
-│ ┌ thumbnail  name      (1) ┐ │
-│ │ 112×63     details       │ │  project card
-│ │            [badge]  2m   │ │
-│ └──────────────────────────┘ │
-│ Recent  4                    │
-│ …                            │
+│ Recent 4                     │
+│ ┌──────────┐ ┌──────────┐    │  grid of thumbnails
+│ │     0:58 │ │     1:23 │    │
+│ └──────────┘ └──────────┘    │
+│ Podcast Ep…  Product Demo v2 │
+│ On Beutl Web 1               │
+│ [ Search projects          ] │
 └──────────────────────────────┘
 ```
 
-Structure and behaviour:
+- Large title "Projects", the desktop menu, New Project (+, disabled offline) and `.searchable` ("Search projects",
+  case- and diacritic-insensitive). Pull to refresh; `projects/changed` updates in place (`.snappy`).
+- **Agents at Work**: projects waiting for approval, then working ones, then by last edit. Each is an
+  `ActiveProjectTile`: 16:9, radius 22, the thumbnail full bleed under a top and bottom gradient; the state pill at
+  the top left; the thread count chip at the top right with the unread count in an accent capsule;
+  the name (`title3.bold`) and "Waiting for your approval · 45 min ago" / "The agent is working · 2 min ago" at the
+  bottom; a `WorkingBar` along the bottom edge while working. A tile waiting for approval has a 2 pt amber stroke
+  and an amber glow. Tiles flow in an adaptive grid (minimum 320 pt).
+- **Recent**: a grid (adaptive 150–260 pt, 14 pt columns, 20 pt rows) of `ProjectGridCard`s: a 16:9 thumbnail
+  (radius 14) with the length chip at the bottom right and a `macwindow` chip at the bottom left when the project is
+  open on the desktop; under it the name (an accent dot first when a thread is unread) and "20 min. ago · 3 threads".
+  A missing project is greyscale at 45% with "Missing on the desktop" in red, and does not open.
+- **On Beutl Web**: hosted repositories not cloned on the desktop yet, as grid cards with a cloud tile. Tapping one
+  clones and opens it ("Cloning on the desktop…"); a failure shows a red card with Try Again or Refresh Projects.
+- On iPad the selected project has a 2–2.5 pt accent stroke.
 
-- Large title “Projects”, leading host menu, `.searchable` field with prompt “Search projects”, and the host status
-  banner in the top safe area inset.
-- Sections: **Agents at Work** first, then **Recent**, each with a count. Active projects are working or waiting for
-  approval; waiting projects sort before working ones, then by last edited. Recent projects sort by last edited.
-  Missing/undated projects follow dated ones in the host's order. Empty sections are omitted.
-- Search filters project names case- and diacritic-insensitively; an empty search result shows
-  `ContentUnavailableView.search`.
-- Pull to refresh lists again; `projects/changed` updates in place without a reload; the list is live.
+States: loading shows the list's shape as pulsing placeholders; failure is an `EmptyStateView` ("Can't Load
+Projects", Try Again); empty is "No Projects"; an empty search is `ContentUnavailableView.search`. Offline, the cached
+list, thumbnails and the offline banner stay; a project opened online before can be opened read-only.
 
-Project card anatomy:
+#### New Project sheet
 
-- 112 × 63 pt thumbnail (16:9) on the left, 14 pt gap. Thumbnail has 10 pt radius and a 1 pt strong stroke; while
-  loading or missing, a film / question-mark SF Symbol sits on background. Missing projects are dimmed to 0.5.
-- Bottom-leading overlay on the thumbnail: small `macwindow` badge with 55% black background when the project is open
-  on the desktop.
-- Right column: project name in headline, one line; thread count at trailing with an accent unread-count badge
-  offset over its top-leading corner; resolution · frame rate · length in subheadline secondary monospaced digits;
-  state badge at bottom-leading and relative last-edited time in caption tertiary at trailing.
-- Missing projects show an amber-red “Missing on the desktop” label in place of details/badges.
-- Card padding 12 pt, corner radius 16, surface fill, 1 pt stroke; waiting-for-approval cards use an amber 45% stroke.
-- Agent state badges: Working (sparkles, accent, soft pulse); Needs approval (hand.raised.fill, attention); Idle
-  (moon.zzz, tertiary). Each is a capsule with 8/3 pt padding and 15% tinted fill.
+A name field (`title3.semibold`, 54 pt, accent hairline while focused; blank lets the desktop pick a free name), then
+**Templates** and **My Templates** as grids of `TemplateCard`s: the frame's shape drawn to scale in a 92 pt box, the
+name, the format ("16:9 · 4K") and "3840×2160 · 30 fps". The selected card has an accent fill and stroke and a check
+badge. Create (`glassProminent`) shows a spinner while the desktop creates it; errors appear as red cards. Offline, the
+sheet says the desktop is offline.
 
-States:
-
-- Loading: centered progress spinner (first load).
-- Failed and empty: `ContentUnavailableView` with “Try Again” in glass-prominent style.
-- Empty: “No Projects” with explanation that projects opened in Beutl appear here.
-- Offline: cached project list, thumbnails and the offline banner remain visible. A project that was opened online
-  before has a cached opened-project record and can be opened read-only; a project shown only in the cached list and
-  never opened online may still fail to open offline. Interactive actions wait for the desktop to return, and Refresh
-  shows the cached copy until reconnect.
-- iPad sidebar uses one column and a selected-card accent stroke (2 pt).
-
-### 5.3 Agent screen
-
-The agent screen lives over the shared frame layer. On iPhone it fills the screen and can slide to the preview; on
-iPad it occupies the left pane.
-
-#### Chrome
-
-- Inline navigation title: thread title (or “New Thread”); subtitle: project name when on iPad, preview mode or a
-  thread is selected. The title menu opens:
-  - “New Thread” (square.and.pencil),
-  - each thread as a toggle row with title and a subtitle (Approval, Working, Done/unread, relative last activity,
-    or provider line),
-  - “Older threads are on the desktop.” when the desktop capped the list.
-- On iPhone, trailing Agent / Preview segmented control; the capsule hides extra glass background. Swiping between
-  the panes is described in §4.
-- On iPhone the composer is in the bottom safe area inset with a gradient fade behind it.
-
-#### Transcript feed
-
-Feed content is top-padded 12, bottom-padded 12, horizontal 16 (phone) / 20 (iPad), max width 960 on iPad. It follows
-the end automatically while the user is at the bottom; if the user scrolls up, new history or live content does not
-pull them down until they return to the end.
-
-- **User message:** right-aligned bubble, max 85% of feed width, 14 × 10 pt padding, quaternary fill, 20 pt radius.
-  Attachments appear above the text as footnote labels with a document symbol. A footnote monospaced timestamp sits
-  under the bubble at trailing.
-- **Agent reply:** Markdown text without a bubble, 4 pt leading padding; a copy button (doc.on.doc, 28 pt target) and
-  footnote timestamp follow the final reply.
-- **Work section:** folded “Working for …” while running, “Worked for …” when done, with a hairline and a chevron;
-  rows (reasoning, tool calls, plans, notices, generative-UI cards) nest underneath. Tool calls show name/status and
-  a short summary; opening one fetches `threads/toolOutput` and shows the full input/output (images included, long
-  text/code in a scrollable panel maxHeight 160). A group row folds several finished tool calls into one summary.
-- **Plan rows:** progress steps as compact rows under the folded work section.
-- **Live status:** while the agent works, a status line shows the current activity (thinking, running a tool, etc.).
-- **Generative UI cards:** desktop-authored cards rendered natively with Beutl surfaces; option galleries, forms,
-  comparisons, curves, property editors and tool cards follow the card contract in `AgentUiSurface`; a cut card
-  shows a retry state instead of broken output.
-- **History:** reaching the top or tapping “Load earlier activity” fetches the page before the held history and
-  prepends it; a page that adds nothing continues to the next page.
-
-#### Waiting cards and status capsules
-
-The bottom inset stacks, from top to bottom:
-
-1. **Permission request** (only while there is one): eyebrow “Approval needed”, optional “1 / N”, title3 bold
-   question, optional selectable description in a scrollable area (max 160 pt), and one pill button per decision:
-   Allow once (primary accent), Allow for session (secondary), Always decline / Decline (danger tint). The chosen
-   button shows a spinner and all choices are disabled while the answer is in flight.
-2. **Status capsules:** live catch-up errors (with Try Again when retryable) and dismissed action errors (xmark),
-   queued-message notice (“1 message queued…”), offline read-only notice.
-3. **User question** in place of the composer: eyebrow “User input needed”, action title (“Answer the question” or
-   “Fill in the pending answers”), each question with optional uppercase header, Markdown text, selectable option
-   cards (16 pt radius, accent border and 10% accent fill when selected, accent check state), custom answer field,
-   and Submit answers (primary when complete).
-4. **Composer** otherwise. While a turn runs and the field is empty, Send becomes a red Stop button.
-
-#### Composer
-
-One component, two forms, preserving text, focus and caret across the change:
-
-```text
-capsule (one line):  [ + ]  Ask anything…        [◆⌄] [mic] [↑]
-card (wrapped):      ┌──────────────────────────────────────┐
-                     │ Longer instruction text…             │
-                     │ [ + ]       Opus 5.5 Medium [◆⌄] [mic] [↑] │
-                     └──────────────────────────────────────┘
-```
-
-- Capsule radius 24; card radius 30; both are Liquid Glass with 2 pt inner inset.
-- Capsule order: add menu (+), vertical text field, compact model control (provider mark and chevron only, 54 pt),
-  dictation (mic), send. Card order: text on top (14 top / 18 leading / 6 bottom / 18 trailing), bottom row with add
-  at left and the wide model control (provider mark, model name + effort e.g. “Opus 5.5 Medium”, chevron), mic and
-  send at right.
-- The text is measured unseen at the capsule field width; typing a newline, or wrapping past one line, animates to
-  the card (`spring(duration: 0.32, bounce: 0.12)`).
-- Model control opens the provider/model/effort menu on a new thread; on an existing thread it shows the thread’s
-  model and effort (display-name resolution is tracked in #38). Provider marks are generic SF Symbols.
-- Dictation focuses the field for system keyboard dictation; no audio is recorded by the app.
-- Send is a 32 pt circular button in a 44 pt target: accent when active, dim translucent when empty, spinner while
-  sending; turns into the red Stop control while a turn is running and no text is drafted.
-- Placeholder: “Ask anything”; while a permission is pending, “Send feedback to decline this request”.
-- Offline: the composer and approval/question cards are hidden and replaced by a status capsule “Desktop is offline.
-  Showing a saved copy of this conversation.”; New Thread is disabled. Conversation remains scrollable and copyable.
-
-States:
-
-- No conversation yet: “No conversation yet” / “Ask the agent to edit this project.” with bubble icon.
-- Loading with no turns: large spinner. Failed with no turns: “Can't Load the Thread” + Try Again.
-- Live catch-up failure over held history: status capsule, retry when retry possible.
-
-### 5.4 Preview screen
-
-Reached from the agent by swipe right-to-left or the Agent / Preview control on iPhone; always visible in the right
-pane on iPad. It uses the same project frame layer, composer and live-model lifecycle.
+### 5.4 Project screen (phone held upright)
 
 ```text
 ┌──────────────────────────────┐
-│             ┌──────────┐     │  navigation bar (scene title, scene menu)
-│             │  player  │     │  aspect-fit, 14 pt radius
-│             └──────────┘     │
-│  ━━━━━●━━━━━━━━━━━━━━━━━━━━  │  scrubber (accent slider)
-│  00:12                   1:23│  elapsed / duration (monospaced digits)
-│ [Full▾]        ⏮  ▶  ⏭      │  resolution/Full Screen + transport
-│ ┌ Timeline  … Fit ┐          │
-│ │ ruler ▏  bars    │          │  timeline overview fills the remainder
-│ └─────────────────┘          │
-│ [ + ] Ask anything  …  [↑]  │  composer (phone only via safe area inset)
+│ ‹   ✋ Tighten the intro ⌄  ⋯ │  thread title over the project's name
+│        Launch Teaser         │
+│ ┌──────────────────────────┐ │
+│ │ ◌ Connecting…            │ │  the stage
+│ │      LIVE PICTURE        │ │
+│ │ ▶ (0:12 / 0:45)        ⤢ │ │
+│ └━━━━━━━━──────────────────┘ │
+│            Trim the dead … ▌ │  the conversation
+│ ⌾ Working for 3m 17s         │
+│ │ 🔍 find_elements  4 markers│
+│ ┌ ✋ APPROVAL NEEDED ──────┐ │
+│ │ Allow "export_frame"?    │ │
+│ │ [      Allow once      ] │ │
+│ │ [Allow for session][Decline]│
+│ └──────────────────────────┘ │
+│ ( +  Ask the agent…   ◆⌄  ⏹ )│
 └──────────────────────────────┘
 ```
 
-Layout:
+#### Title, threads and menu
 
-- Content max width 1000 pt; horizontal padding 12 phone / 20 iPad; top 6 pt; vertical stack spacing 10 pt.
-- **Player:** aspect-fit stage in the scene’s aspect ratio, black behind the stream, 14 pt radius, 1 pt hairline border
-  while the live picture is visible. Overlays center connecting/failed/offline states over the stage. On gesture of
-  the shared transition the player frame is reported to the backdrop so the picture lands exactly on it.
-- **Scrubber:** accent slider tracking the playhead; elapsed and total timecode in caption monospaced digits under
-  it, updating at up to 30 Hz while playing. Disabled without playback. Accessibility label “Playhead” with a
-  formatted timecode value.
-- **Transport:** glass controls. Resolution menu (Full / Half / Quarter with pixel sizes, aspectratio icon), Full
-  Screen circle button (unless in full screen), centered previous frame / play-pause / next frame. Play/pause is
-  `.glassProminent` extra-large; frame step buttons are `.glass` large with repeat-on-hold. At content widths under
-  360 pt, the top row holds resolution + full screen and a second row centers the playback buttons. Space bar toggles
-  play/pause. Controls are disabled without playback metadata.
-- **Action error:** status capsule above the timeline/composer, dismissible.
-- **Timeline overview:** fills all height left down to the composer; hidden when shorter than its minimum height
-  (header 20 + spacing 6 + ruler 16 + one 18 pt row + row spacing + bottom padding 6). Header shows “Timeline”,
-  optional truncation note, and a Fit button when zoomed. One row per track with elements, in desktop order, under a
-  labelled ruler; bars use the desktop element colours. Pinch zooms out/in between fit and the line's max zoom;
-  horizontal and vertical scroll; tapping an element seeks to its start, tapping the ruler/gap seeks to that time;
-  playhead is kept in view while playing unless the user is interacting; the overview follows the desktop's live
-  layout changes. VoiceOver exposes the timeline as one element with a summary value.
-- **Composer:** on iPhone, sits in the bottom safe area inset under the timeline (top 10 / bottom 6 pt padding), max
-  width 960 on iPad phone layout, using the same `AgentComposer` and drafts as the agent screen. Its send target is
-  whatever the agent screen currently shows: a thread, the new-thread draft, or starts the draft when nothing is
-  shown. A successful send plays the Agent settle so the user sees their message and the reply; a desktop refusal
-  stays on the preview, keeps the draft and shows the action error.
-- On iPad split layout the preview has no composer (`showsComposer: false`); the agent pane's composer is used.
-- With the keyboard up, the timeline gives up its room before the player does; the composer rises with the keyboard.
-  The large player keeps its aspect as long as it can (open issue #41 covers a remaining width squeeze).
-- **Full-screen preview:** full-screen cover over the project, black background, player fills the screen; tap toggles
-  controls; controls auto-hide while playing and stay visible while scrubbing or showing an error; status bar and
-  persistent overlays hidden with controls; same transport/scrubber/error, no timeline.
+- The title (`ToolbarItem(placement: .title)`) is the thread's title over the project's name, led by the thread's
+  state (a pulsing dot while working, an amber hand while waiting) and followed by a chevron. On a short bar (a phone
+  held sideways) only the title shows. Tapping it opens the **Threads** sheet.
+- The Threads sheet (medium and large detents) starts with New Thread, then the threads as the desktop orders them
+  (pinned first, then latest activity). Each row: a 34 pt state tile (amber hand, pulsing dot, or the provider's
+  mark), the title (semibold when unread, two lines), and "Needs approval · Claude Code · claude-opus-5-5 · 1 min.
+  ago"; a checkmark on the one shown, an accent dot when unread. The footer says "Older threads are on the desktop."
+  when the desktop capped the list.
+- The ⋯ menu: New Thread, Threads; Open Preview, Scene (when the project has more than one), Export Video. In the wide
+  layout New Thread is also a toolbar button.
 
-States:
+#### Conversation
 
-- `connecting` / loading: small spinner and “Connecting to the desktop…” centered on the player.
-- failure: `play.slash` symbol, message, Try Again button in glass.
-- offline: `moon.zzz`, “Desktop is offline. Preview is unavailable.”; stream never starts; preview is read-only.
-- Audio from the desktop scene follows the phone's own playhead while `full`; `background` quality is video-only
-  (implemented by `RemotePlayback`).
+The feed is padded 18 pt (24 on iPad, max width 820), and follows its end while the user is at the bottom; scrolling
+up stops following until they return. Reaching the top or "Load earlier activity" (glass capsule) fetches the page
+before the held history.
 
-### 5.5 Instructing the agent on a frame — Planned (#43)
+- **User message**: a bubble at the trailing edge (`surfaceHigh`, corners 20 with the bottom-trailing one 6, at most
+  85% of the width, 15 × 11 pt padding). Attachments sit above the text as small chips (photo, film, frame or
+  paperclip); the time is a tertiary caption under it.
+- **Reply**: Markdown without a bubble. After the turn's final reply: copy (turns into a checkmark for 1.5 s) and the
+  time.
+- **Work section**: a header row with a 26 pt disc (a pulsing dot while running, a check when done), "Working for
+  3m 17s" shimmering, or "Worked for 42s" and "5 steps"; open while running, folded after.
+- **Work log**: the turn's steps, one under the other, their 26 pt discs joined by a 1.5 pt `stroke` line. A step's
+  symbol follows its kind (thought, inspection, command, edit, image, tool); a failed one has a red disc. Its label is
+  the tool's name (primary, medium) and the first line of its output (tertiary). A chevron opens its detail in a box
+  (`surface`, radius 14, at most 260 pt, scrolling): Input and Output eyebrows over monospaced caption text, image
+  outputs at most 320 × 180. Cut outputs are fetched with `threads/toolOutput` when opened. A group of finished calls
+  opens in place, its calls joining the log. Replies inside a turn's work are indented to the log's text.
+- **Plan**: a card with "Plan", "1 of 4", a green progress bar, the explanation and the steps (completed: green check
+  and struck-through text; running: a turning dotted circle; pending: an empty circle).
+- **Notices**: a failed turn is a red card with the error; a stop or a warning is a step in the log.
+- **Dividers** (compaction, cleared context, new model): a capsule label on a hairline.
+- **Live status**: at the end of the feed, a disc with the activity's symbol pulsing and its label shimmering.
+- **Generative UI cards**: desktop-authored cards rendered natively on `surface` cards (radius 20, padding 16):
+  option galleries, forms, comparisons, curves, property editors and tool cards follow the card contract in
+  `AgentUiSurface`; actions are capsules (primary accent, others `surfaceHigh` with a hairline); a cut card shows a
+  retry state.
+- **Empty**: "No conversation yet" / "Ask the agent to edit this project."
 
-The remaining concept-mock flow: point at the picture and tell the agent what to change.
+#### What waits for the user, and the composer
 
-#### Entry and capture
+The bottom of the screen stacks, over a fade into the background:
 
-- An **Annotate frame** button (crop/selection icon, `frame` style glass control) sits beside the preview's transport
-  controls and preview composer. It is disabled while the stream is not live or the host is offline.
-- Tapping it pauses playback (if playing) at the currently shown frame and freezes the player. The frozen image is
-  the frame's image; its scene time is captured once and displayed as a timecode chip (e.g. `00:12.14 · 30 fps`).
-- The preview chrome dims, the timeline is replaced by the annotation toolbar, and the composer remains at the bottom
-  with the instruction field focused.
+1. **Approval** (while one is pending): a card fading from amber into `surface` with an amber hairline and a shadow;
+   "APPROVAL NEEDED" with a hand, "1 of N" when more wait; the question ("Allow “export_frame” to run?"), the
+   description scrolling within 96 pt; then **Allow once** (primary, full width) and the other decisions — Allow for
+   session (secondary), Decline / Always decline (destructive) — side by side at one width, or stacked when they
+   do not fit. The chosen button shows a spinner and all decisions wait while the answer is in flight.
+2. **Status capsules**: a failed live catch-up (Try Again when it can be retried), a refused action (dismiss), queued
+   messages.
+3. **Question** (in the composer's place): a card fading from blue into `surface` with "THE AGENT ASKS" and "2 of 3
+   answered"; each question's header, its Markdown text, its options as rows (a radio or a checkbox; the chosen one
+   has a 16% accent fill and a 1.5 pt accent stroke), and "Or type your own answer"; the questions scroll within
+   300 pt; **Send Answers** becomes primary once every question has an answer.
+4. **Attachments**: the frame chip (the frame with an accent stroke when an area is marked, "Frame at 0:12",
+   "Marked area 640 × 360" or "Whole frame") and the photo or video chip ("Adding to the project…" while it uploads),
+   each with a remove button.
+5. **Composer**.
 
-#### Drawing the rectangle
-
-```text
-┌ annotation toolbar:  Cancel        Frame 00:12.14       Clear   Done ┐
-│                                                                      │
-│        ┌──────────────────────────────┐                              │
-│        │ frozen frame                  │                             │
-│        │      ┌───────────────┐        │                             │
-│        │      │  marked area  │        │  accent border, 2 pt        │
-│        │      │  ◉ corners    │        │  scrim outside, 0.45        │
-│        │      └───────────────┘        │                             │
-│        └──────────────────────────────┘                              │
-│ instruction composer: “Ask about this area…”              [↑]       │
-└──────────────────────────────────────────────────────────────────────┘
-```
-
-- Drag on the frozen frame to draw a rectangle; drag inside to move and drag a corner handle to resize. Handles
-  have 44 pt hit areas; the accent stroke is 2 pt with a translucent fill. The area outside the rectangle is dimmed
-  slightly so the selected region stays bright.
-- The rectangle is clamped to the frame and mapped from the aspect-fit view to normalised scene coordinates
-  `(x, y, width, height)` with origin at the frame's top-left. A minimum size of 4% of the frame prevents accidental
-  zero-area marks. Clear removes the rectangle; the frame can still be attached without a rectangle (a plain
-  “what is wrong with this frame?” note), which is the same flow with no rectangle.
-- Cancel discards the annotation and returns to normal preview controls without changing playback; Done keeps the
-  annotation attached to the composer draft but collapses the editing overlay into an attachment chip. The chip
-  shows a small thumbnail with the rectangle, the timecode and the rectangle's position/size in scene pixels or
-  percentages; tapping it re-enters annotation editing, and x removes the attachment.
-- Switching to the agent screen or closing the project with an attachment keeps the draft on that thread/preview
-  composer; sending carries the attachment with the message.
-
-#### Message payload and presentation
-
-A message sent from this mode carries:
-
-1. the instruction text,
-2. the frame's scene time,
-3. the frame image (the shown frame),
-4. the marked rectangle in scene coordinates, optional when the frame is attached without a rectangle (the plain-frame
-   flow above).
-
-The agent thread shows it as the user's bubble with an attachment preview above the text: the frame image with the
-accent rectangle outline when one is marked, a timecode badge and a small “Frame” icon. The desktop receives the same
-fields, with the rectangle optional, so the agent can reason about the selected region (requires the protocol and
-desktop change tracked in #43; the spec defines the phone side and payload shape while the wire fields are pinned
-when that lands). In the thread, tapping
-the attachment opens a viewer with the full frame and rectangle; attachments are visible in cached offline
-threads, but sending and annotation are disabled offline.
-
-Accessibility and fallbacks for this flow:
-
-- Announce “Marked area: x%, y%, width% × height%” after drawing and when editing; offer a “Describe area” action
-  sheet with numeric stepper fields for VoiceOver users who cannot drag precisely.
-- The image attachment carries a description of the frame time and rectangle; the instruction text remains the
-  message body.
-- If a frame cannot be captured (stream not ready, offline, missing permissions), the annotate control disables with
-  an inline capsule explaining why; no empty attachment is sent.
-- Reduce Motion uses fades for entering/leaving annotation mode; no zoom animation.
-
-### 5.6 iPad two-pane layout
+The composer is one component with two forms that keep the text, focus and caret across the change
+(`spring(duration: 0.32, bounce: 0.12)`): a glass capsule (radius 24) while the text fits one line, and a glass card
+(radius 26) with the text above a toolbar row once it wraps or has a newline.
 
 ```text
-┌──────────────────────────┬─────────────────────────────────────────┐
-│ ● Studio Mac ⌄           │  Thread title ⌄            [New Thread] │
-│ Projects  [Search…]      │                                         │
-│ ┌ host banner ─────────┐ │  agent pane        │ preview pane        │
-│ └──────────────────────┘ │  blurred frame     │ sharp player       │
-│ Agents at Work 2         │  conversation      │ scrubber + controls │
-│ ┌ project card ────────┐ │  work/approvals    │ timeline overview   │
-│ │ Launch Teaser        │ │  composer (left)   │ no composer         │
-│ └──────────────────────┘ │                    │                     │
-│ Recent 4                 │                    │                     │
-│ …                        │                    │                     │
-└──────────────────────────┴─────────────────────────────────────────┘
+capsule:  [ + ]  Ask the agent…              [◆⌄] [↑]
+card:     ┌──────────────────────────────────────────┐
+          │ Longer instruction text…                 │
+          │ [ + ]          Claude Opus 5.5 Medium ◆⌄ [↑]│
+          └──────────────────────────────────────────┘
 ```
 
-- Uses `NavigationSplitView`: sidebar is the project list (min 320 / ideal 380 / max 440 pt); detail is a
-  `NavigationStack` with the selected project or “No Project Selected” empty state.
-- On a regular-width screen the project screen is a split layout, not a swipe layout: agent content on the left and
-  preview on the right separated by a 1 pt `BeutlTheme.stroke` divider. Both panes are live at once.
-- The agent pane keeps its blurred frame backdrop; the preview pane uses the same live frames at `full` quality. The
-  preview stream stays open at full quality even while the user interacts with the agent side.
-- No Agent / Preview segmented control and no swipe; the preview has no composer (the agent composer belongs to the
-  left pane) and no duplicate bottom safe-area controls. The title menu combines:
-  - New Thread (section),
-  - Threads,
-  - Scenes, the currently played scene checked.
-- Trailing toolbar has New Thread (square.and.pencil), disabled while loading, already on a new-thread draft, or
-  offline.
-- Selecting a project in the sidebar opens it in the detail; on a phone the same `path` state pushes it. Resizing
-  between compact and regular keeps the selected project and thread/route.
-- iPad portrait and landscape both use the two-pane split; portrait still gives both panes visible width. In compact
-  width (iPad Split View / Slide Over narrow) it falls back to the iPhone one-pane swipe layout.
-- Dynamic Type, VoiceOver reading order (sidebar → agent pane → preview pane) and Reduce Motion apply to both panes.
+- **+** opens Photos or Videos (imported into the project's materials) and Mark an Area of the Frame (when the stream
+  is live); it is disabled when neither is possible.
+- The model control shows the provider's mark (`accentBright`) and a chevron, with the model's name and effort in the
+  card. On a new thread it chooses the provider, model and effort; on a thread it shows the thread's.
+- Send is a 34 pt circle in a 44 pt target: accent when there is something to send, dim otherwise, a spinner while
+  sending, and a red Stop while a turn runs and nothing is typed. There is no dictation button; the keyboard's own
+  dictation works in the field.
+- Placeholder "Ask the agent…"; while a permission is pending, "Send feedback to decline this request".
+- Offline, the composer and the request cards give way to "Desktop is offline. Showing a saved copy of this
+  conversation."
+
+#### New thread
+
+The provider's mark in a 52 pt tile, "New Thread", and the provider line ("Claude Code · Claude Opus 5.5 · High");
+then "Try asking" with four suggestions (trim the dead air, title cards per section, match the clips' colours,
+background music) that fill the composer when tapped. Offline there is no new thread: "No Saved Threads".
+
+### 5.5 Full preview
+
+On a phone it opens from the stage as a full-screen cover that zooms out of it, and pulls down to close (not while
+marking a frame). In the wide layout it is the pane beside the conversation, without a composer of its own.
+Implementation: [`PreviewView`](../ios/BeutlMobile/Preview/PreviewView.swift).
+
+```text
+┌──────────────────────────────┐
+│ ⌄        Main ⌄           ⇪  │  close · scenes · Export
+│          Launch Teaser       │
+│ ┌──────────────────────────┐ │
+│ │         player           │ │
+│ └──────────────────────────┘ │
+│ ━━━━━━━●━━━━━━━━━━━━━━━━━━━━ │
+│ 00:12:12     30 fps 00:44:29 │
+│ [Full ⌃⌄]  ◀▮  (▶)  ▮▶  ⌗ ⤢ │
+│ ┌ Timeline ────────────────┐ │
+│ └──────────────────────────┘ │
+│ ( +  Ask the agent…   ◆⌄  ↑ )│
+└──────────────────────────────┘
+```
+
+- **Header** (phone): close (chevron down), the scene's name over the project's with a title menu of the scenes, and
+  Export Video.
+- **Player**: the scene's aspect ratio across the width, at most 52% of the pane's height and no taller than what the
+  controls leave; radius 20 with a `borderStrong` hairline. Over it: "Connecting to the desktop…" in a glass capsule;
+  a failure panel with Try Again; offline, "Desktop is offline. Preview is unavailable."
+- **Scrubber**: the system slider in accent; under it the playhead's timecode, the frame rate and the last frame's
+  timecode (caption, monospaced digits), updated up to 30 times a second while playing. VoiceOver: "Playhead" with
+  the timecode.
+- **Transport**: the resolution menu (glass capsule: Full / Half / Quarter with pixel sizes) on the leading side;
+  previous frame (46 pt glass), play/pause (62 pt accent circle with a glow) and next frame centred, frame steps
+  repeating while held; Mark Frame and Full Screen (42 pt glass) on the trailing side. Below 360 pt of width the
+  tools take a row of their own above the playback buttons. Space toggles play/pause.
+- **Timeline overview**: fills the height left (`surface`, radius 20, hairline); hidden while shorter than its
+  header, ruler and one row. One row per track with elements in the desktop's order and colours; pinch zooms
+  between fit and the line's maximum; tapping an element seeks to its start, tapping the ruler or a gap seeks there;
+  the playhead stays in view while playing unless the user is touching it. VoiceOver reads it as one element.
+- **Composer**: the same composer and drafts as the conversation, sending to the thread shown or starting the new
+  thread's draft. A successful send closes the full preview to show the message and the reply; a refusal keeps the
+  draft and says why.
+- With the keyboard up, the timeline gives up its room before the player does; once that room is gone, the player
+  shrinks to keep the controls in view (#41 tracks keeping it whole).
+
+#### Marking a frame
+
+- **Mark Frame** (in the transport, or Mark an Area of the Frame in the conversation's + menu) pauses playback and
+  freezes the shown frame. From the conversation it opens the full preview in this mode once the frame is captured,
+  and returns to the conversation once the frame is attached or the marking is cancelled. Closing the full preview
+  ends the marking, and a capture still on its way is dropped.
+- The editor shows Cancel, a "Frame at 0:12" glass chip and **Attach** over the frozen frame (accent 60% border).
+  Dragging on it marks a rectangle (at least 4% of the frame each way); outside it is dimmed 50%, the rectangle has
+  a 2 pt `accentBright` stroke with a 12% accent fill and white corner handles. The line under the frame says what to
+  do, then "Area marked. Drag again to redraw it." with Clear.
+- Attach sends the frame as a JPEG within the desktop's 64 KiB limit, its scene time, and the rectangle in scene
+  pixels when one is marked; the frame chip appears over the composer. VoiceOver reads the marked area as
+  percentages.
+
+#### Full screen
+
+Black, the player filling the screen; a tap shows or hides the controls, which hide by themselves three seconds after
+the last touch while playing and stay while scrubbing or showing an error. At the top: close, the scene's name and
+the resolution menu; at the bottom a glass panel (radius 28) with the scrubber and the transport. The status bar and
+the home indicator hide with the controls.
+
+### 5.6 Wide layout
+
+At 720 pt and wider the project screen puts the conversation on the left and the full preview on the right,
+separated by a 1 pt `stroke` divider, with no stage. Both are live at once. The preview pane has no composer; the
+conversation's composer is used. Narrower — an iPad in portrait beside the sidebar, narrow multitasking — the screen
+uses the stage layout of §5.4. Resizing keeps the project, the thread and the drafts.
+
+### 5.7 Export
+
+Export Video (⋯ menu, or the full preview's header) starts an export of the scene played now, or shows the export
+still running, and opens a sheet. A finished or failed export gives way to a new one, as the project may have changed
+since. The sheet (medium and large detents) has a 112 pt ring: accent progress with the percentage while exporting and
+while saving to this phone, a green ring with a check when done, a red one with an exclamation mark on failure. Under
+it the title (Exporting on the desktop…, Saving to this phone…, the file's name, The export didn't finish) and the
+frame count or the error. Actions: Cancel Export (destructive) while exporting; Share (primary) and Save to Photos
+(secondary, "Saved to Photos" once done) when complete; Try Again on failure.
 
 ## 6. Motion and feedback catalogue
 
 | Interaction | Motion | Notes |
 | --- | --- | --- |
-| Agent ⇄ Preview swipe / selector | `0.42 s`, `cubic-bezier(0.2, 0.8, 0.2, 1)` | Formula in §4; Reduce Motion cross-fade |
-| Composer capsule ⇄ card | `spring(duration: 0.32, bounce: 0.12)` | Text, focus and caret stay put |
-| Status capsule / request card appear | `.easeOut(duration: 0.22)` | tabs/keyboard also drive layout |
-| Project list content changes | `.snappy` | sections animate on changes/search |
-| Backdrop image change | `.easeOut(duration: 0.4)` | thumbnail → first live frame |
-| Timeline follow-playhead scroll | `.easeInOut(duration: 0.35)` | only when playhead leaves view and user is not touching |
-| Thumbnail image swap | `.easeOut(duration: 0.2)` | keyed by thumbnail version |
-| Work section fold / unfold | `.linear(duration: 0.18)` | selection feedback when toggled |
-| Full-screen controls | `.easeOut(duration: 0.22)` | auto-hide while playing |
-| Send / Stop / play / pause icon | symbol effect replace | state change while an action is in flight |
+| Stage fold / open | `BeutlTheme.morph` | keyboard folds it too; Reduce Motion `easeOut 0.2` |
+| Stage → full preview | system zoom navigation transition | pull down to close, except while marking a frame |
+| Live video over the still | `easeOut(duration: 0.35)` | on the first decoded frame |
+| Project light / stage still | `easeOut(duration: 0.6)` | thumbnail → live frames |
+| Composer capsule ⇄ card | `spring(duration: 0.32, bounce: 0.12)` | text, focus and caret stay put |
+| Cards, capsules, chips appear | `BeutlTheme.appear` | move from the bottom with a fade |
+| Work section / step opens | `.snappy(duration: 0.24)` | selection haptic |
+| Project list changes | `.snappy` | sections animate on changes and search |
+| Buttons pressed | scale 0.97, `.snappy(duration: 0.18)` | cards sink to 0.975 |
+| Pulse dot, working bar, shimmer | 1.4 s / 1.6 s / 2.4 s loops | still with Reduce Motion |
+| Full-screen controls | `easeOut(duration: 0.22)` | hide after 3 s while playing |
+| Send / Stop / play / pause / copy | symbol replace | state changes while an action is in flight |
 
 Feedback rules:
 
-- Buttons show an inline spinner and disable while an action is in flight (send, stop, approvals, answers, starting a
-  thread); text and draft stay in place on refusal.
+- Buttons show an inline spinner and disable while their action is in flight (send, stop, approvals, answers,
+  starting a thread, creating a project); text and drafts stay in place on refusal.
 - Errors use a status capsule near the action with a dismiss control; failures that can be retried show Try Again.
-- The preview’s live status is conveyed through the stream itself; there is no separate “Live” badge row.
+- The stream's state is shown only when it is not live (connecting, failed, offline).
 
 ## 7. State matrix
 
 | Screen | Loading | Empty | Error | Offline (cached) |
 | --- | --- | --- | --- | --- |
-| Projects | spinner | No Projects | Can't Load Projects + Try Again | banner + cached list/thumbnails, read-only |
-| Agent project | spinner | No Saved Threads (offscreen) | Can't Open the Project + Try Again | active threads/open read-only; no new thread |
-| Thread | spinner (no turns) | No conversation yet | Can't Load the Thread + Try Again | saved conversation, no composer/requests, offline capsule |
-| Preview | Connecting to the desktop… | — | play.slash message + Try Again | moon.zzz + “Preview is unavailable.” |
-| Host banner | hidden until loaded | No desktops yet | — | host offline / approval / control-off / untrusted states |
+| Projects | pulsing placeholders | No Projects | Can't Load Projects + Try Again | banner + cached list, read-only |
+| Project | spinner | No Saved Threads (offline new thread) | Can't Open the Project + Try Again | saved threads read-only; no new thread |
+| Thread | spinner (no turns) | No conversation yet | Can't Load the Thread + Try Again | saved conversation; offline capsule instead of the composer |
+| Stage | Connecting… chip | — | Try Again chip | Desktop is offline chip over the thumbnail |
+| Full preview | Connecting to the desktop… | — | play.slash panel + Try Again | moon panel, "Preview is unavailable" |
+| Status banner | hidden until loaded | No desktops yet | — | offline / approval / control off / untrusted |
 
 ## 8. Accessibility and localisation
 
-- **VoiceOver:** every icon-only control has a label; thumbnails are decorative and hidden; project cards combine
-  their children; timeline is one element with a summary; fingerprint chip reads the full key fingerprint and
-  shows grouped short form visually.
-- **Dynamic Type:** system text styles; composer expands into its card form as text grows; cards scroll internally
-  where needed (request descriptions, question lists, tool output) rather than pushing controls off-screen.
-- **Reduce Motion:** shared-picture transition cross-fades; composer and sheet motions remain minimal; no pulsing or
-  symbol animation beyond system defaults when reduced.
-- **Contrast:** text on translucent surfaces sits over the gradient scrim; primary and secondary text meet contrast
-  on DarkBorder backgrounds; destructive/attention colours are never used as the only signal (labels and symbols
-  accompany them).
-- **Localisation:** English is the source; pluralised queued-message/thread counts use string catalogs; dates and
-  relative times use the system formatter; timecode and frame rates use locale-independent formatting for digits.
+- **VoiceOver**: every icon-only control has a label; thumbnails, the stage's picture and the project's light are
+  decorative and hidden; tiles and cards combine their children with a state value; the stage offers "Fold the
+  Stage" / "Open the Stage" as an action and only the shown size's controls; the timeline overview is one element
+  with a summary; the fingerprint chip reads the full fingerprint.
+- **Dynamic Type**: system text styles throughout; the composer grows into its card; cards scroll internally (request
+  descriptions, question lists, tool details) rather than pushing their buttons off-screen; button rows stack when
+  their labels would not fit.
+- **Reduce Motion**: the stage folds with a short fade; the glow, pulse, working bar and shimmer stand still.
+- **Contrast**: text sits on the plain background or on cards, never on the picture without a gradient; accent text
+  uses `accentBright`.
+- **Localisation**: English is the source; plurals use string catalogs; dates and relative times use the system
+  formatter; timecodes and frame rates use locale-independent digits.
 
 ## 9. Implementation map and open items
 
-| Area | Primary implementation | Tests / notes |
+| Area | Primary implementation | Tests |
 | --- | --- | --- |
-| Theme and colours | `Account/BeutlTheme.swift` | `HostsTests` / shared snapshot conventions |
-| Shared frame + transition | `Agent/ProjectSwitchTransition.swift`, `Agent/AgentBackdrop.swift` | `ProjectSwitchTransitionTests` |
-| Host picker / banner | `Hosts/HostPicker.swift`, `Hosts/HostStatusBanner.swift`, `Hosts/HostDirectory.swift` | `HostsTests` |
-| Project list | `Projects/ProjectListView.swift`, `ProjectListModel.swift`, `ProjectRowView.swift`, `ThumbnailCache.swift` | `ProjectListModelTests` |
-| Agent screen | `Agent/AgentProjectView.swift`, `AgentThreadView.swift`, `AgentRowViews.swift`, `AgentComposer.swift`, `AgentSurfaceViews.swift` | `AgentThreadModelTests`, `AgentThreadActionTests`, `AgentComposerTests`, `AgentUiSurfaceTests` |
-| Preview + timeline | `Preview/PreviewView.swift`, `PreviewModel.swift`, `PreviewTimelineOverview.swift`, `Agent/PreviewAgentComposer.swift` | `PreviewModelTests`, `PreviewTimelineTests`, `PreviewComposerTests` |
-| Offline cache / read-only | `RemoteControl/RemoteCacheStore.swift`, `Projects/RemoteProjectListSource.swift`, `Agent/RemoteAgentSource.swift` | `RemoteCacheStoreTests`, `OfflineSourceTests` |
-| Frame annotation | Planned (#43) | Protocol/desktop extra fields tracked there |
+| Tokens and components | `DesignSystem/BeutlTheme.swift`, `DesignSystem/Components.swift` | — |
+| Sign in | `Account/SignInView.swift` | `AccountSessionTests` |
+| Desktop menu / banner | `Hosts/HostPicker.swift`, `Hosts/HostStatusBanner.swift` | `HostsTests` |
+| Project list | `Projects/ProjectListView.swift`, `Projects/ProjectCards.swift`, `Projects/NewProjectSheet.swift` | `ProjectListModelTests` |
+| Project screen and stage | `Agent/AgentProjectView.swift`, `Agent/ProjectStage.swift`, `Agent/AgentBackdrop.swift`, `Agent/ThreadListSheet.swift` | `ProjectStageLayoutTests` |
+| Conversation | `Agent/AgentThreadView.swift`, `Agent/AgentRowViews.swift`, `Agent/AgentComposer.swift`, `Agent/AgentNewThreadView.swift`, `Agent/AgentSurfaceViews.swift` | `AgentThreadModelTests`, `AgentThreadActionTests`, `AgentComposerTests`, `AgentUiSurfaceTests` |
+| Full preview and timeline | `Preview/PreviewView.swift`, `Preview/PreviewTimelineOverview.swift`, `Agent/PreviewAgentComposer.swift` | `PreviewModelTests`, `PreviewComposerTests` |
+| Frame annotation | `Preview/PreviewFrameAnnotation.swift` | `PreviewFrameAnnotationTests` |
+| Export | `Agent/AgentExportModel.swift` | — |
+| Offline cache / read-only | `RemoteControl/RemoteCacheStore.swift`, `Projects/RemoteProjectListSource.swift`, `Agent/RemoteAgentSource.swift` | `OfflineCacheTests` |
 
-Open design/implementation items already on the board:
+Screenshots with made-up data: launch with `-BeutlFakeData connected` (or `approval`, `control-off`, `offline`,
+`signed-out`), `-BeutlFakeOpen <project>[/<thread>]`, `-BeutlFakeTab preview|fullscreen` and `-BeutlFakeStage mini`;
+see [`FakeData`](../ios/BeutlMobile/Hosts/FakeData.swift).
+
+Open design and implementation items on the board:
 
 - #38 — resolve the thread model's display name and effort in the composer.
-- #41 — keep the preview player full size while typing in the composer.
-- #43 — frame + rectangle attachment flow in §5.5.
+- #41 — keep the full preview's player at its full size while typing in its composer.
 - #44 — push notifications for approvals, finished turns, errors and finished exports.
 - #47 — TestFlight external testing and App Store release.
-
-The design spec is intentionally implementation-aware but should lead the UI: if shipped components differ from a
-rule here, fix the component or amend this spec in the same PR.

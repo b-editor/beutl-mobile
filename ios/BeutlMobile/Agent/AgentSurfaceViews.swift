@@ -54,17 +54,17 @@ struct AgentSurfaceCardView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(surface.title)
-                        .font(.headline.weight(.bold))
+                        .font(.headline)
                         .foregroundStyle(BeutlTheme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     if let badge = surface.badge, !badge.isEmpty {
                         Text(badge)
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(AgentPalette.muted)
+                            .foregroundStyle(BeutlTheme.accentBright)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .background(Color.white.opacity(0.07), in: .capsule)
+                            .background(BeutlTheme.accent.opacity(0.16), in: .capsule)
                     }
                 }
                 if let subtitle = surface.subtitle, !subtitle.isEmpty {
@@ -81,10 +81,9 @@ struct AgentSurfaceCardView: View {
                         AgentSurfaceActionButton(card: card, model: model, action: action)
                     }
                 }
+                .padding(.top, 2)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .surfaceCardBackground()
     }
 }
@@ -93,11 +92,7 @@ private extension View {
     func surfaceCardBackground() -> some View {
         padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AgentPalette.surface, in: .rect(cornerRadius: 20, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(AgentPalette.borderSubtle)
-            }
+            .beutlCard(radius: BeutlTheme.Radius.large)
     }
 }
 
@@ -315,14 +310,14 @@ struct AgentSurfaceActionButton: View {
                 Text(copied ? String(localized: "Copied") : action.label)
                     .lineLimit(1)
             }
-            .font((compact ? Font.footnote : Font.subheadline).weight(.medium))
+            .font((compact ? Font.footnote : Font.subheadline).weight(.semibold))
             .foregroundStyle(action.primary ? Color.white : BeutlTheme.textPrimary)
-            .padding(.horizontal, compact ? 10 : 14)
-            .frame(minHeight: compact ? 30 : 38)
-            .background(action.primary ? BeutlTheme.accent : Color.white.opacity(0.08), in: .capsule)
+            .padding(.horizontal, compact ? 11 : 15)
+            .frame(minHeight: compact ? 30 : 36)
+            .background(action.primary ? BeutlTheme.accent : BeutlTheme.surfaceHigh, in: .capsule)
             .overlay {
                 if !action.primary {
-                    Capsule().strokeBorder(AgentPalette.border)
+                    Capsule().strokeBorder(BeutlTheme.border)
                 }
             }
         }
@@ -349,14 +344,15 @@ struct SurfacePillButtonStyle: ButtonStyle {
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(primary ? Color.white : BeutlTheme.textPrimary)
             .padding(.horizontal, 16)
-            .frame(minHeight: 38)
-            .background(primary ? BeutlTheme.accent : Color.white.opacity(0.08), in: .capsule)
+            .frame(minHeight: 36)
+            .background(primary ? BeutlTheme.accent : BeutlTheme.surfaceHigh, in: .capsule)
             .overlay {
                 if !primary {
-                    Capsule().strokeBorder(AgentPalette.border)
+                    Capsule().strokeBorder(BeutlTheme.border)
                 }
             }
-            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(isEnabled ? 1 : 0.45)
     }
 }
 
@@ -381,10 +377,10 @@ struct SurfaceImagePlaceholder: View {
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, minHeight: height ?? 80, maxHeight: height ?? .infinity)
-        .background(Color.white.opacity(0.04), in: .rect(cornerRadius: 10, style: .continuous))
+        .background(BeutlTheme.surfaceRaised, in: .rect(cornerRadius: BeutlTheme.Radius.small, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(AgentPalette.border)
+            RoundedRectangle(cornerRadius: BeutlTheme.Radius.small, style: .continuous)
+                .strokeBorder(BeutlTheme.border)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(String(localized: "Image on the desktop: \(fileName)"))

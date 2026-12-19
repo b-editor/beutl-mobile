@@ -1032,6 +1032,17 @@ struct PreviewTimecodeTests {
         #expect(PreviewTimecode.format(ntsc.time(ofFrame: 29), rate: ntsc, showsHours: false) == "00:00:29")
     }
 
+    @Test func formatsClockReadouts() {
+        #expect(PreviewTimecode.clock(0, showsHours: false) == "0:00")
+        #expect(PreviewTimecode.clock(12.9, showsHours: false) == "0:12")
+        #expect(PreviewTimecode.clock(724, showsHours: false) == "12:04")
+        // Past an hour without the hours field, the minutes keep counting.
+        #expect(PreviewTimecode.clock(3725, showsHours: false) == "62:05")
+        #expect(PreviewTimecode.clock(3725, showsHours: true) == "1:02:05")
+        #expect(PreviewTimecode.clock(-3, showsHours: false) == "0:00")
+        #expect(PreviewTimecode.clock(.nan, showsHours: false) == "0:00")
+    }
+
     @Test func findsTheLastFrame() {
         let thirty = PreviewFrameRate("30/1")
         #expect(abs(thirty.lastFrameTime(duration: 10) - 299.0 / 30) < 1e-9)

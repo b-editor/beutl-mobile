@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// The first screen: the projects on the paired desktop.
+/// The first screen: the projects on the chosen desktop.
 ///
-/// Projects whose agent is working or waiting for approval come first, then the recent ones. On a phone a project
-/// opens on its own screen; on an iPad the projects are the sidebar and the chosen project's thread is beside them.
+/// Projects whose agent is working or waiting for approval come first, as large tiles led by their picture; the
+/// others follow as a grid of thumbnails, then the account's hosted repositories that are not on the desktop yet. On
+/// a phone a project opens on its own screen; on an iPad the projects are the sidebar and the chosen project is
+/// beside them.
 struct ProjectListView: View {
     @State private var model: ProjectListModel
     /// The open project: pushed on a phone, beside the sidebar on an iPad. One state for both, so the project stays
@@ -26,10 +28,12 @@ struct ProjectListView: View {
         if let route = FakeData.openRoute {
             let tab = FakeData.openTab
             _path = State(initialValue: [ProjectRoute(
-                id: route.project, threadId: route.thread, mode: tab.mode, startsFullScreen: tab.fullScreen,
-                frozenProgress: FakeData.frozenProgress)])
+                id: route.project, threadId: route.thread, opensPreview: tab.preview,
+                startsFullScreen: tab.fullScreen)])
         }
     }
+
+    private var isOffline: Bool { directory.selectedHost?.isOnline == false }
 
     var body: some View {
         Group {
@@ -43,9 +47,10 @@ struct ProjectListView: View {
                             projectScreen(selected)
                                 .id(selected.id)
                         } else {
-                            ContentUnavailableView(
-                                "No Project Selected", systemImage: "film.stack",
-                                description: Text("Choose a project to talk to its agent."))
+                            EmptyStateView(
+                                symbol: "film.stack", title: String(localized: "No Project Selected"),
+                                message: String(localized: "Choose a project to talk to its agent and watch it live."))
+                                .background(BeutlTheme.background)
                         }
                     }
                 }
@@ -65,20 +70,16 @@ struct ProjectListView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(BeutlTheme.background)
             .navigationTitle("Projects")
-            // The desktop this list comes from, switching to another one, and why its
-            // projects cannot be shown (#4).
-            .safeAreaInset(edge: .top) { HostStatusBanner() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { HostPicker() }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("New Project", systemImage: "plus") { showingNewProject = true }
-                        .disabled(directory.selectedHost?.isOnline == false)
-                        .accessibilityLabel("New Project")
+                        .disabled(isOffline)
                 }
             }
             .searchable(text: $model.searchText, prompt: "Search projects")
             .sheet(isPresented: $showingNewProject) {
-                NewProjectSheet(model: model, isOffline: directory.selectedHost?.isOnline == false) { project in
+                NewProjectSheet(model: model, isOffline: isOffline) { project in
                     showingNewProject = false
                     path = [ProjectRoute(id: project.id)]
                 }
@@ -93,15 +94,18 @@ struct ProjectListView: View {
                 backdrop: ThumbnailBackdropSource(
                     thumbnails: model.thumbnails, projectId: project.id,
                     version: project.thumbnailVersion),
-                threadId: route.threadId, previewSource: preview, mode: route.mode,
-                startsFullScreen: route.startsFullScreen, frozenProgress: route.frozenProgress,
-                isReadOnly: directory.selectedHost?.isOnline == false)
+                threadId: route.threadId, previewSource: preview, opensPreview: route.opensPreview,
+                startsFullScreen: route.startsFullScreen, isReadOnly: isOffline)
         } else if model.loadState == .loading {
             ProgressView()
+                .controlSize(.large)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(BeutlTheme.background)
         } else {
-            ContentUnavailableView(
-                "Project Not Available", systemImage: "questionmark.folder",
-                description: Text("The desktop no longer lists this project."))
+            EmptyStateView(
+                symbol: "questionmark.folder", title: String(localized: "Project Not Available"),
+                message: String(localized: "The desktop no longer lists this project."))
+                .background(BeutlTheme.background)
         }
     }
 
@@ -109,22 +113,40 @@ struct ProjectListView: View {
     private var content: some View {
         switch model.loadState {
         case .loading:
-            ProgressView()
-                .controlSize(.large)
-        case .failed(let message):
-            ContentUnavailableView {
-                Label("Can't Load Projects", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(message)
-            } actions: {
-                Button("Try Again") {
-                    Task { await model.refresh() }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HostStatusBanner()
+                    ProjectListPlaceholder(columns: columns)
                 }
-                .buttonStyle(.glassProminent)
+                .padding(.horizontal, margin)
+            }
+            .scrollDisabled(true)
+        case .failed(let message):
+            // The banner stays: it often says why, such as the desktop waiting to approve this phone.
+            VStack(spacing: 0) {
+                HostStatusBanner()
+                    .padding(.horizontal, margin)
+                    .padding(.top, 4)
+                EmptyStateView(
+                    symbol: "exclamationmark.triangle", title: String(localized: "Can't Load Projects"),
+                    message: message, tint: BeutlTheme.attention
+                ) {
+                    Button("Try Again") {
+                        Task { await model.refresh() }
+                    }
+                    .buttonStyle(.beutl())
+                }
             }
         case .loaded:
             list
         }
+    }
+
+    private var margin: CGFloat { BeutlTheme.margin(sizeClass) }
+
+    /// Two columns on a phone held upright and in the iPad's sidebar, more as the width allows.
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 14, alignment: .top)]
     }
 
     private var list: some View {
@@ -135,145 +157,170 @@ struct ProjectListView: View {
             : model.hostedRepositories.filter { $0.name.localizedStandardContains(query) }
         let hasHosted = !hosted.isEmpty || model.hostedError != nil
         return ScrollView {
-            if sections.isEmpty && !hasHosted {
-                Group {
-                    if model.searchText.isEmpty {
-                        ContentUnavailableView(
-                            "No Projects",
-                            systemImage: "film.stack",
-                            description: Text("Projects you open in Beutl on the desktop appear here."))
-                    } else {
-                        ContentUnavailableView.search(text: model.searchText)
-                    }
-                }
-                .padding(.top, 80)
-            }
-            LazyVGrid(
-                // One column in the iPad's sidebar, as many as fit on a phone turned sideways.
-                columns: sizeClass == .regular
-                    ? [GridItem(.flexible(), alignment: .top)]
-                    : [GridItem(.adaptive(minimum: 360), spacing: 14, alignment: .top)],
-                alignment: .leading,
-                spacing: 12
-            ) {
-                ForEach(sections) { section in
-                    Section {
-                        ForEach(section.rows) { row in
-                            rowLink(row)
+            VStack(alignment: .leading, spacing: 30) {
+                HostStatusBanner()
+                if sections.isEmpty && !hasHosted {
+                    Group {
+                        if model.searchText.isEmpty {
+                            EmptyStateView(
+                                symbol: "film.stack", title: String(localized: "No Projects"),
+                                message: String(localized: "Projects you open in Beutl on the desktop appear here."))
+                        } else {
+                            ContentUnavailableView.search(text: model.searchText)
                         }
-                    } header: {
-                        SectionHeader(section: section)
+                    }
+                    .padding(.top, 60)
+                }
+                ForEach(sections) { section in
+                    VStack(alignment: .leading, spacing: 14) {
+                        SectionHeader(title: section.title, count: section.rows.count)
+                        switch section.kind {
+                        case .active:
+                            LazyVGrid(
+                                columns: [GridItem(.adaptive(minimum: 320), spacing: 14, alignment: .top)],
+                                alignment: .leading, spacing: 14
+                            ) {
+                                ForEach(section.rows) { row in
+                                    link(row) {
+                                        ActiveProjectTile(
+                                            row: row, thumbnails: model.thumbnails, isSelected: isSelected(row))
+                                    }
+                                }
+                            }
+                        case .recent:
+                            LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
+                                ForEach(section.rows) { row in
+                                    link(row) {
+                                        ProjectGridCard(
+                                            row: row, thumbnails: model.thumbnails, isSelected: isSelected(row))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 if hasHosted {
-                    Section {
-                        ForEach(hosted, id: \.id) { repository in
-                            hostedRow(repository)
-                        }
-                        if let error = model.hostedError {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Label(error, systemImage: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(BeutlTheme.missing)
-                                Button(model.hostedOutcomeUnknown ? "Refresh Projects" : "Try Again") {
-                                    Task { await model.refresh() }
-                                }
-                                .buttonStyle(.glassProminent)
-                            }
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(BeutlTheme.surface, in: .rect(cornerRadius: 16))
-                        }
-                    } header: {
-                        HStack(spacing: 6) {
-                            Text("Hosted Repositories")
-                            Text("\(hosted.count)")
-                                .foregroundStyle(BeutlTheme.textTertiary)
-                            Spacer()
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(BeutlTheme.textSecondary)
-                        .padding(.top, 14)
-                        .padding(.bottom, 2)
-                        .accessibilityAddTraits(.isHeader)
-                    }
+                    hostedSection(hosted)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 24)
+            .padding(.horizontal, margin)
+            .padding(.top, 4)
+            .padding(.bottom, 32)
             .animation(.snappy, value: sections)
         }
+        .scrollIndicators(.hidden)
         .refreshable { await model.refresh() }
     }
 
+    private func hostedSection(_ hosted: [RemoteHostedRepository]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionHeader(title: String(localized: "On Beutl Web"), count: hosted.count)
+            Text("Hosted repositories that aren't on this desktop yet.")
+                .font(.footnote)
+                .foregroundStyle(BeutlTheme.textSecondary)
+                .padding(.top, -8)
+            if let error = model.hostedError {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(BeutlTheme.danger)
+                    Button(model.hostedOutcomeUnknown ? "Refresh Projects" : "Try Again") {
+                        Task { await model.refresh() }
+                    }
+                    .buttonStyle(.beutl(.secondary, size: .compact))
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .beutlCard(radius: BeutlTheme.Radius.medium)
+            }
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
+                ForEach(hosted, id: \.id) { repository in
+                    Button {
+                        Task {
+                            if let project = await model.openHostedRepository(repository) {
+                                path = [ProjectRoute(id: project.id)]
+                            }
+                        }
+                    } label: {
+                        HostedRepositoryCard(
+                            repository: repository, isOpening: model.openingHostedId == repository.id)
+                    }
+                    .buttonStyle(CardButtonStyle())
+                    .disabled(model.openingHostedId != nil || model.hostedOutcomeUnknown)
+                }
+            }
+        }
+    }
+
+    private func isSelected(_ row: ProjectRow) -> Bool {
+        sizeClass == .regular && selected?.id == row.id
+    }
+
+    /// Opens the project: pushed on a phone, beside the sidebar on an iPad. A missing project does not open.
     @ViewBuilder
-    private func rowLink(_ row: ProjectRow) -> some View {
+    private func link<Label: View>(_ row: ProjectRow, @ViewBuilder label: () -> Label) -> some View {
         if row.isMissing {
-            ProjectRowView(row: row, thumbnails: model.thumbnails)
+            label()
         } else if sizeClass == .regular {
             Button {
                 path = [ProjectRoute(id: row.id)]
             } label: {
-                ProjectRowView(row: row, thumbnails: model.thumbnails)
-                    .overlay {
-                        if selected?.id == row.id {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder(BeutlTheme.accent, lineWidth: 2)
-                        }
-                    }
+                label()
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(selected?.id == row.id ? .isSelected : [])
+            .buttonStyle(CardButtonStyle())
         } else {
             NavigationLink(value: ProjectRoute(id: row.id)) {
-                ProjectRowView(row: row, thumbnails: model.thumbnails)
+                label()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(CardButtonStyle())
         }
-    }
-
-    @ViewBuilder
-    private func hostedRow(_ repository: RemoteHostedRepository) -> some View {
-        Button {
-            Task {
-                if let project = await model.openHostedRepository(repository) {
-                    path = [ProjectRoute(id: project.id)]
-                }
-            }
-        } label: {
-            HostedRepositoryRowView(
-                repository: repository, isOpening: model.openingHostedId == repository.id)
-        }
-        .buttonStyle(.plain)
-        .disabled(model.openingHostedId != nil || model.hostedOutcomeUnknown)
     }
 }
 
-/// Opens a project's agent screen, on a thread when one is named (state restoration), else on the latest one.
+/// Opens a project's screen, on a thread when one is named (state restoration), else on the latest one.
 struct ProjectRoute: Hashable {
     let id: String
     var threadId: String?
-    /// The tab to open on, and whether the preview starts in full screen (fake data at launch).
-    var mode: ProjectMode = .agent
+    /// Opens with the preview expanded, and in full screen (fake data at launch, for screenshots).
+    var opensPreview = false
     var startsFullScreen = false
-    /// Holds the agent ⇄ preview transition at this progress (fake data at launch, for screenshots).
-    var frozenProgress: Double?
 }
 
-private struct SectionHeader: View {
-    let section: ProjectSection
+/// The list's shape while the projects load: a tile and a grid of blank cards.
+private struct ProjectListPlaceholder: View {
+    let columns: [GridItem]
+    @State private var isDim = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text(section.title)
-            Text("\(section.rows.count)")
-                .foregroundStyle(BeutlTheme.textTertiary)
-            Spacer()
+        VStack(alignment: .leading, spacing: 14) {
+            RoundedRectangle(cornerRadius: 6).frame(width: 140, height: 20)
+            RoundedRectangle(cornerRadius: BeutlTheme.Radius.large + 2, style: .continuous)
+                .aspectRatio(16 / 9, contentMode: .fit)
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
+                ForEach(0..<4, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: 9) {
+                        RoundedRectangle(cornerRadius: BeutlTheme.Radius.medium, style: .continuous)
+                            .aspectRatio(16 / 9, contentMode: .fit)
+                        RoundedRectangle(cornerRadius: 4).frame(width: 110, height: 12)
+                        RoundedRectangle(cornerRadius: 4).frame(width: 70, height: 10)
+                    }
+                }
+            }
+            .padding(.top, 16)
         }
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(BeutlTheme.textSecondary)
-        .padding(.top, 14)
-        .padding(.bottom, 2)
-        .accessibilityAddTraits(.isHeader)
+        .foregroundStyle(BeutlTheme.surface)
+        .opacity(isDim ? 0.55 : 1)
+        // Breathes while loading, and stands still with Reduce Motion, also when it is turned on meanwhile.
+        .onChange(of: reduceMotion, initial: true) { _, reduced in
+            if reduced {
+                withAnimation(.default) { isDim = false }
+            } else {
+                withAnimation(.easeInOut(duration: 0.9).repeatForever()) { isDim = true }
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Loading projects")
     }
 }
 

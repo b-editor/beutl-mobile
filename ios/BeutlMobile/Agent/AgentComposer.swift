@@ -57,10 +57,10 @@ enum AgentProviderMark {
 
 // MARK: Composer
 
-/// The message field, as in the reference the user gave: on one line a glass capsule with attach, the text, the model
-/// control (the provider's mark and a chevron), dictation and send; once the text takes more lines a card with the
-/// text on top and a toolbar row under it (attach on the left; the model with its name and effort, dictation and send
-/// on the right). Send turns into Stop while a turn runs and nothing is typed.
+/// The message field: on one line a glass capsule with attach, the text, the model control (the provider's mark and a
+/// chevron) and send; once the text takes more lines a card with the text on top and a toolbar row under it (attach on
+/// the left; the model with its name and effort, and send on the right). Send turns into Stop while a turn runs and
+/// nothing is typed.
 ///
 /// One layout places the same text field in both forms, so it keeps its focus, its text and its caret through the
 /// change, which is animated.
@@ -76,6 +76,8 @@ struct AgentComposer<ModelControl: View>: View {
     var onStop: () -> Void = {}
     /// Opens the photo and video picker for a project material attachment.
     var onPickMedia: (() -> Void)? = nil
+    /// Freezes the preview's frame to mark an area of it; nil while there is no picture to mark.
+    var onMarkFrame: (() -> Void)? = nil
     /// The model control, in the compact form in the capsule and the wide form in the card.
     @ViewBuilder var modelControl: (AgentComposerForm) -> ModelControl
     @FocusState private var isFocused: Bool
@@ -93,18 +95,21 @@ struct AgentComposer<ModelControl: View>: View {
         AgentComposerLayout(form: form) {
             Menu {
                 if let onPickMedia {
-                    Button("Add photos or videos", systemImage: "photo.on.rectangle") { onPickMedia() }
+                    Button("Photos or Videos", systemImage: "photo.on.rectangle.angled") { onPickMedia() }
                 }
-                Button("Add files", systemImage: "paperclip") {}
-                Button("Attach current frame", systemImage: "photo") {}
-                Button("Attach scene context", systemImage: "film") {}
+                if let onMarkFrame {
+                    Button("Mark an Area of the Frame", systemImage: "viewfinder") { onMarkFrame() }
+                }
             } label: {
                 Image(systemName: "plus")
-                    .font(.system(size: 22, weight: .regular))
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(BeutlTheme.textPrimary)
                     .frame(width: 44, height: 44)
                     .contentShape(.rect)
             }
-            .accessibilityLabel("Add")
+            .menuOrder(.fixed)
+            .disabled(onPickMedia == nil && onMarkFrame == nil)
+            .accessibilityLabel("Attach")
             .layoutValue(key: AgentComposerSlot.self, value: .add)
 
             TextField(placeholder, text: $text, axis: .vertical)
@@ -119,26 +124,14 @@ struct AgentComposer<ModelControl: View>: View {
             ZStack { modelControl(form) }
                 .layoutValue(key: AgentComposerSlot.self, value: .model)
 
-            Button {
-                isFocused = true
-            } label: {
-                Image(systemName: "mic")
-                    .font(.system(size: 19))
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dictate")
-            .layoutValue(key: AgentComposerSlot.self, value: .dictate)
-
             sendButton
                 .layoutValue(key: AgentComposerSlot.self, value: .send)
 
             probe
                 .layoutValue(key: AgentComposerSlot.self, value: .probe)
         }
-        .foregroundStyle(AgentPalette.muted)
-        .glassEffect(.regular, in: .rect(cornerRadius: form == .card ? 30 : 24, style: .continuous))
+        .foregroundStyle(BeutlTheme.textSecondary)
+        .glassEffect(.regular, in: .rect(cornerRadius: form == .card ? 26 : 24, style: .continuous))
         .animation(.spring(duration: 0.32, bounce: 0.12), value: form)
     }
 
@@ -171,18 +164,21 @@ struct AgentComposer<ModelControl: View>: View {
                     ProgressView().controlSize(.small).tint(.white)
                 } else {
                     Image(systemName: stops ? "stop.fill" : "arrow.up")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white.opacity(isActive ? 1 : 0.38))
+                        .font(.system(size: stops ? 13 : 16, weight: .bold))
+                        .foregroundStyle(.white.opacity(isActive ? 1 : 0.35))
+                        .contentTransition(.symbolEffect(.replace))
                 }
             }
-            .frame(width: 32, height: 32)
-            .background(stops ? BeutlTheme.missing : (isActive ? BeutlTheme.accent : Color.white.opacity(0.12)),
+            .frame(width: 34, height: 34)
+            .background(stops ? BeutlTheme.danger : (isActive ? BeutlTheme.accent : Color.white.opacity(0.1)),
                         in: .circle)
             .frame(width: 44, height: 44)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .disabled(isSending || !isActive)
+        .animation(.snappy(duration: 0.2), value: isActive)
+        .animation(.snappy(duration: 0.2), value: stops)
         .accessibilityLabel(stops ? "Stop turn" : "Send")
     }
 }
@@ -301,8 +297,8 @@ struct AgentModelControlLabel: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: AgentProviderMark.symbol(providerId))
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(BeutlTheme.accent)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(BeutlTheme.accentBright)
             if form == .card, let label {
                 Text(label.name)
                     .foregroundStyle(BeutlTheme.textPrimary)
@@ -310,17 +306,17 @@ struct AgentModelControlLabel: View {
                     .layoutPriority(1)
                 if let effort = label.effort {
                     Text(effort)
-                        .foregroundStyle(AgentPalette.muted)
+                        .foregroundStyle(BeutlTheme.textSecondary)
                         .lineLimit(1)
                         .padding(.leading, 4)
                 }
             }
             Image(systemName: "chevron.down")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(AgentPalette.muted)
-                .padding(.leading, 2)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(BeutlTheme.textSecondary)
+                .padding(.leading, 1)
         }
-        .font(.body)
+        .font(.subheadline.weight(.medium))
         .padding(.horizontal, 8)
         .frame(minWidth: form == .capsule ? AgentComposerLayout.compactModelWidth : nil, minHeight: 44)
         .contentShape(.rect)

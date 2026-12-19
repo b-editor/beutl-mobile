@@ -65,4 +65,13 @@ enum PreviewTimecode {
 
     /// Whether a scene of this length needs the hours field.
     static func showsHours(duration: Double) -> Bool { duration >= 3600 }
+
+    /// "0:12", "12:04", or "1:02:05" with the hours: whole seconds, for compact readouts such as the stage's.
+    static func clock(_ seconds: Double, showsHours: Bool) -> String {
+        let total = seconds.isFinite ? max(0, Int(seconds.rounded(.down))) : 0
+        let hours = total / 3600, minutes = (total / 60) % 60, secs = total % 60
+        return showsHours
+            ? String(format: "%d:%02d:%02d", hours, minutes, secs)
+            : String(format: "%d:%02d", minutes + hours * 60, secs)
+    }
 }
