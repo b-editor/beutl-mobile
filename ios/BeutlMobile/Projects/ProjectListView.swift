@@ -122,14 +122,20 @@ struct ProjectListView: View {
             }
             .scrollDisabled(true)
         case .failed(let message):
-            EmptyStateView(
-                symbol: "exclamationmark.triangle", title: String(localized: "Can't Load Projects"), message: message,
-                tint: BeutlTheme.attention
-            ) {
-                Button("Try Again") {
-                    Task { await model.refresh() }
+            // The banner stays: it often says why, such as the desktop waiting to approve this phone.
+            VStack(spacing: 0) {
+                HostStatusBanner()
+                    .padding(.horizontal, margin)
+                    .padding(.top, 4)
+                EmptyStateView(
+                    symbol: "exclamationmark.triangle", title: String(localized: "Can't Load Projects"),
+                    message: message, tint: BeutlTheme.attention
+                ) {
+                    Button("Try Again") {
+                        Task { await model.refresh() }
+                    }
+                    .buttonStyle(.beutl())
                 }
-                .buttonStyle(.beutl())
             }
         case .loaded:
             list
@@ -284,6 +290,7 @@ struct ProjectRoute: Hashable {
 private struct ProjectListPlaceholder: View {
     let columns: [GridItem]
     @State private var isDim = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -304,8 +311,13 @@ private struct ProjectListPlaceholder: View {
         }
         .foregroundStyle(BeutlTheme.surface)
         .opacity(isDim ? 0.55 : 1)
-        .onAppear {
-            withAnimation(.easeInOut(duration: 0.9).repeatForever()) { isDim = true }
+        // Breathes while loading, and stands still with Reduce Motion, also when it is turned on meanwhile.
+        .onChange(of: reduceMotion, initial: true) { _, reduced in
+            if reduced {
+                withAnimation(.default) { isDim = false }
+            } else {
+                withAnimation(.easeInOut(duration: 0.9).repeatForever()) { isDim = true }
+            }
         }
         .accessibilityElement()
         .accessibilityLabel("Loading projects")

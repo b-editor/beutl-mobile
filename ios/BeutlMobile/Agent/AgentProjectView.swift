@@ -53,6 +53,8 @@ struct AgentProjectView: View {
     @State private var showsExport = false
     /// The annotation began from the conversation's composer, so finishing it goes back there.
     @State private var annotationReturnsToConversation = false
+    /// Counts the frame captures asked for, so that one finishing after its preview closed is dropped.
+    @State private var annotationAttempt = 0
     @State private var size: CGSize = .zero
     @Namespace private var stageNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -156,7 +158,7 @@ struct AgentProjectView: View {
         .sheet(isPresented: $showsExport) {
             AgentExportSheet(model: exportModel)
         }
-        .fullScreenCover(isPresented: $showsPreview) {
+        .fullScreenCover(isPresented: $showsPreview, onDismiss: previewClosed) {
             ProjectPreviewCover(
                 project: project, model: model, preview: preview, exportModel: exportModel,
                 still: preview.liveFrame ?? backdrop.image, annotation: annotation, isReadOnly: isReadOnly,
@@ -188,9 +190,14 @@ struct AgentProjectView: View {
                 .padding(.horizontal, ProjectStageLayout.margin)
                 .padding(.top, 6)
                 .padding(.bottom, 4)
+            // A refused play, pause or scene switch from the stage or the menu says why, folded or not.
+            PreviewActionError(model: preview)
+                .padding(.horizontal, ProjectStageLayout.margin)
+                .padding(.bottom, 4)
             agentContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .animation(BeutlTheme.appear, value: preview.actionError)
     }
 
     /// An iPad, or a phone held sideways: the conversation and the full preview side by side, both live at once.
@@ -280,10 +287,10 @@ struct AgentProjectView: View {
         .accessibilityLabel("More")
     }
 
+    /// Exports the scene played now, or shows the export still running. A finished or failed export gives way to a
+    /// new one, as the project may have changed since.
     private func startExport() {
-        if exportModel.isIdle {
-            exportModel.start(scene: preview.playback?.scene ?? model.opened?.previewScene)
-        }
+        exportModel.start(scene: preview.playback?.scene ?? model.opened?.previewScene)
         showsExport = true
     }
 
@@ -306,21 +313,34 @@ struct AgentProjectView: View {
         return .zero
     }
 
-    /// From the conversation's composer: freezes the frame and opens the preview to mark it, coming back once done.
+    /// From the conversation's composer: freezes the frame, then on a phone opens the full preview to mark it, coming
+    /// back once the frame is attached or the marking cancelled. A frame that cannot be captured leaves the
+    /// conversation in place, with the reason under the stage when the desktop gave one.
     private func markFrameFromConversation() {
-        annotationReturnsToConversation = !isSplit
-        beginAnnotation()
-        if !isSplit { showsPreview = true }
+        beginAnnotation {
+            guard !isSplit else { return }
+            annotationReturnsToConversation = true
+            showsPreview = true
+        }
     }
 
-    private func beginAnnotation() {
+    /// Pauses on the shown frame and opens the editor on it, then calls `onStarted`.
+    private func beginAnnotation(onStarted: @escaping () -> Void = {}) {
+        annotationAttempt += 1
+        let attempt = annotationAttempt
         Task {
-            guard let captured = await preview.captureFrameForAnnotation() else {
-                annotationReturnsToConversation = false
-                return
-            }
+            guard let captured = await preview.captureFrameForAnnotation(), attempt == annotationAttempt else { return }
             annotation.start(image: captured.image, time: captured.time, sceneSize: sceneSize)
+            onStarted()
         }
+    }
+
+    /// The full preview closed, by its Close button or after attaching: marking left open there ends, and a capture
+    /// still on its way is dropped, so the editor does not come back on its own.
+    private func previewClosed() {
+        annotationAttempt += 1
+        annotationReturnsToConversation = false
+        if annotation.isEditing { annotation.cancel() }
     }
 
     private func finishAnnotation(_ attachment: RemoteFrameAttachment?) {
@@ -486,9 +506,8 @@ private struct ProjectPreviewCover: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Export Video", systemImage: "square.and.arrow.up") {
-                        if exportModel.isIdle {
-                            exportModel.start(scene: preview.playback?.scene ?? model.opened?.previewScene)
-                        }
+                        // A running export is shown again; otherwise the scene played now is exported anew.
+                        exportModel.start(scene: preview.playback?.scene ?? model.opened?.previewScene)
                         showsExport = true
                     }
                     .disabled(isReadOnly)

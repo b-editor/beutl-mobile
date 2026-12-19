@@ -43,11 +43,6 @@ final class AgentExportModel {
         }
     }
 
-    var isIdle: Bool {
-        if case .idle = phase { return true }
-        return false
-    }
-
     var progress: Double {
         guard let export, export.totalFrames > 0 else { return 0 }
         return min(1, max(0, Double(export.completedFrames) / Double(export.totalFrames)))
@@ -275,7 +270,16 @@ struct AgentExportSheet: View {
         .frame(width: 112, height: 112)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(detail ?? "")
+        .accessibilityValue(ringValue)
+    }
+
+    /// What VoiceOver reads for the ring: the frame count or the outcome, else the percentage it draws.
+    private var ringValue: String {
+        if let detail { return detail }
+        switch model.phase {
+        case .running, .downloading: return model.progress.formatted(.percent.precision(.fractionLength(0)))
+        case .idle, .completed, .failed: return ""
+        }
     }
 
     private var ringProgress: Double {

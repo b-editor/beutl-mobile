@@ -27,6 +27,7 @@ struct ThreadListSheet: View {
                         }
                     }
                     .disabled(isReadOnly)
+                    .accessibilityAddTraits(model.selection == .newThread ? .isSelected : [])
                 }
                 .listRowBackground(BeutlTheme.surface)
 

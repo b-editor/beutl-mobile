@@ -156,7 +156,7 @@ The stage is the project's live picture over its conversation on a phone held up
 | Size | Layout |
 | --- | --- |
 | Open (`regular`) | Full width minus 12 pt margins; height is the scene at that width, held between 150 pt and 34% of the screen's height. Corner radius 22, `borderStrong` hairline |
-| Folded (`mini`) | A 64 pt bar on `surface`: the picture in a box 48 pt tall at 8 pt inset, its width following the scene between 1:1 and 16:9; then the scene's name and the timecode; play/pause; an unfold chevron |
+| Folded (`mini`) | A 64 pt bar on `surface`: the picture in a box 48 pt tall at 8 pt inset, its width following the scene between 1:1 and 16:9; then the scene's name and the timecode (Connecting…, or Try Again once the attempt failed); play/pause; an unfold chevron |
 
 The open stage carries, over a bottom gradient: a status chip at the top-leading corner (Connecting…, Try Again on
 failure, Desktop is offline), a glass play/pause circle and a glass timecode capsule (`0:12 / 0:45`) at the bottom
@@ -167,8 +167,9 @@ of the scene. Only the shown size's controls exist, so the hidden ones are neith
 
 - Tap: opens the full preview, which zooms out of the stage (`matchedTransitionSource` +
   `navigationTransition(.zoom)`).
-- Drag up further than 36 pt, or flick upwards faster than 500 pt/s: folds. Down: opens. A short slow drag keeps the
-  size.
+- Drag up further than 36 pt, or flick upwards faster than 500 pt/s: folds. Down: opens. A short slow drag, or one
+  that goes more sideways than up or down, keeps the size.
+- A play, pause or scene switch the desktop refuses says why in a status capsule under the stage, folded or not.
 - While the keyboard is up the stage is folded, and it returns to the user's size when the keyboard goes away.
 - Changes use `BeutlTheme.morph`; with Reduce Motion, `easeOut(duration: 0.2)`.
 
@@ -431,8 +432,9 @@ Implementation: [`PreviewView`](../ios/BeutlMobile/Preview/PreviewView.swift).
 #### Marking a frame
 
 - **Mark Frame** (in the transport, or Mark an Area of the Frame in the conversation's + menu) pauses playback and
-  freezes the shown frame. From the conversation it opens the full preview in this mode and returns to the
-  conversation once the frame is attached or the marking is cancelled.
+  freezes the shown frame. From the conversation it opens the full preview in this mode once the frame is captured,
+  and returns to the conversation once the frame is attached or the marking is cancelled. Closing the full preview
+  ends the marking, and a capture still on its way is dropped.
 - The editor shows Cancel, a "Frame at 0:12" glass chip and **Attach** over the frozen frame (accent 60% border).
   Dragging on it marks a rectangle (at least 4% of the frame each way); outside it is dimmed 50%, the rectangle has
   a 2 pt `accentBright` stroke with a 12% accent fill and white corner handles. The line under the frame says what to
@@ -457,11 +459,12 @@ uses the stage layout of §5.4. Resizing keeps the project, the thread and the d
 
 ### 5.7 Export
 
-Export Video (⋯ menu, or the full preview's header) starts an export of the scene played on the desktop and opens a
-sheet (medium and large detents) with a 112 pt ring: accent progress with the percentage while exporting and while
-saving to this phone, a green ring with a check when done, a red one with an exclamation mark on failure. Under it
-the title (Exporting on the desktop…, Saving to this phone…, the file's name, The export didn't finish) and the frame
-count or the error. Actions: Cancel Export (destructive) while exporting; Share (primary) and Save to Photos
+Export Video (⋯ menu, or the full preview's header) starts an export of the scene played now, or shows the export
+still running, and opens a sheet. A finished or failed export gives way to a new one, as the project may have changed
+since. The sheet (medium and large detents) has a 112 pt ring: accent progress with the percentage while exporting and
+while saving to this phone, a green ring with a check when done, a red one with an exclamation mark on failure. Under
+it the title (Exporting on the desktop…, Saving to this phone…, the file's name, The export didn't finish) and the
+frame count or the error. Actions: Cancel Export (destructive) while exporting; Share (primary) and Save to Photos
 (secondary, "Saved to Photos" once done) when complete; Try Again on failure.
 
 ## 6. Motion and feedback catalogue

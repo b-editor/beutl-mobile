@@ -80,6 +80,17 @@ struct ProjectStageLayoutTests {
         #expect(ProjectStageLayout.size(after: 10, velocity: 800, from: .mini) == .regular)
     }
 
+    @Test func aSidewaysDragKeepsTheSize() {
+        // 100 pt sideways and 40 pt up: more sideways than up, so it never moved the stage.
+        #expect(ProjectStageLayout.size(
+            after: CGSize(width: 100, height: -40), velocity: CGSize(width: 900, height: -600), from: .regular)
+            == .regular)
+        #expect(ProjectStageLayout.size(
+            after: CGSize(width: 10, height: -60), velocity: .zero, from: .regular) == .mini)
+        #expect(ProjectStageLayout.size(
+            after: CGSize(width: -5, height: 60), velocity: .zero, from: .mini) == .regular)
+    }
+
     @Test func aShortSlowDragKeepsTheSize() {
         #expect(ProjectStageLayout.size(after: -20, velocity: -100, from: .regular) == .regular)
         #expect(ProjectStageLayout.size(after: 20, velocity: 100, from: .mini) == .mini)

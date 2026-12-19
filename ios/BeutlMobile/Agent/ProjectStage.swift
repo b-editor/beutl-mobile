@@ -68,6 +68,13 @@ enum ProjectStageLayout {
         if translation > dragThreshold || velocity > flickVelocity { return .regular }
         return size
     }
+
+    /// Where a drag on the stage leaves it, from its whole translation and velocity: a drag that went more sideways
+    /// than up or down leaves the size as it is, as it never moved the stage.
+    static func size(after translation: CGSize, velocity: CGSize, from size: StageSize) -> StageSize {
+        guard abs(translation.height) > abs(translation.width) else { return size }
+        return self.size(after: translation.height, velocity: velocity.height, from: size)
+    }
 }
 
 /// The project's live picture over its conversation: open across the screen, or folded into a bar. A tap opens the
@@ -141,7 +148,7 @@ struct ProjectStage: View {
                 }
                 .onEnded { value in
                     let next = ProjectStageLayout.size(
-                        after: value.translation.height, velocity: value.velocity.height, from: size)
+                        after: value.translation, velocity: value.velocity, from: size)
                     withAnimation(reduceMotion ? .easeOut(duration: 0.2) : BeutlTheme.morph) {
                         dragOffset = 0
                         if next != size { onResize(next) }
@@ -201,6 +208,15 @@ struct ProjectStage: View {
                 Group {
                     if isOffline {
                         Text("Desktop is offline")
+                    } else if let failure = StageStatusChip.failure(of: preview) {
+                        Button {
+                            preview.tryAgain()
+                        } label: {
+                            Label("Try Again", systemImage: "arrow.clockwise")
+                                .foregroundStyle(BeutlTheme.attention)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("\(failure). Try Again"))
                     } else if preview.stream == .live {
                         StageTimecode(preview: preview, plain: true)
                     } else {
@@ -242,8 +258,19 @@ struct StagePicture: View {
     var aspectRatio: Double?
     var fillsLetterbox = true
 
-    /// Whether the stream is drawing: connected, with a first frame.
-    private var isLive: Bool { preview.stream == .live && preview.picture.isSome && preview.liveFrame != nil }
+    /// The video has drawn since the stream went live, so a sample cleared by a scene switch does not hide it.
+    @State private var hasDrawn = false
+
+    /// Whether the stream is drawing: connected, with a first frame of video. A generated picture draws itself, so it
+    /// is ready as soon as the stream is.
+    private var isLive: Bool {
+        guard preview.stream == .live else { return false }
+        switch preview.picture {
+        case .none: return false
+        case .pattern: return true
+        case .video: return preview.liveFrame != nil || hasDrawn
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -280,6 +307,12 @@ struct StagePicture: View {
         }
         .clipped()
         .animation(.easeOut(duration: 0.35), value: isLive)
+        .onChange(of: preview.liveFrame != nil, initial: true) { _, hasFrame in
+            if hasFrame, preview.stream == .live { hasDrawn = true }
+        }
+        .onChange(of: preview.stream) { _, stream in
+            if stream != .live { hasDrawn = false }
+        }
         .accessibilityHidden(true)
     }
 }
@@ -391,9 +424,7 @@ private struct StageStatusChip: View {
         Group {
             if isOffline {
                 chip(symbol: "moon.zzz.fill", text: String(localized: "Desktop is offline"))
-            } else if case .failed(let message) = preview.loadState {
-                failure(message)
-            } else if case .failed(let message) = preview.stream {
+            } else if let message = Self.failure(of: preview) {
                 failure(message)
             } else if preview.loadState == .loading || preview.stream == .connecting || preview.stream == .idle {
                 HStack(spacing: 7) {
@@ -407,6 +438,13 @@ private struct StageStatusChip: View {
         }
         .padding(10)
         .animation(.easeOut(duration: 0.2), value: preview.stream)
+    }
+
+    /// Why the playback or the stream failed, or nil while neither has.
+    static func failure(of preview: PreviewModel) -> String? {
+        if case .failed(let message) = preview.loadState { return message }
+        if case .failed(let message) = preview.stream { return message }
+        return nil
     }
 
     private func chip(symbol: String, text: String) -> some View {
