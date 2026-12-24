@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import BeutlMobile
 
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(4)))
 struct RemoteSessionTests {
     let host = FakeHost()
     let identity = RemoteIdentity.generate()

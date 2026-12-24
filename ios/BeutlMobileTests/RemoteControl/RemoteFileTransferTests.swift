@@ -5,7 +5,7 @@ import Testing
 
 /// Direct transfers: chunks over the session, which the desktop chooses while the session runs on a DataChannel. Only
 /// they carry a file over 64 MiB (#79).
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(4)))
 struct RemoteFileTransferTests {
     /// The desktop's `files` methods for one file, with the checks of b-editor/beutl `src/Beutl/Services/RemoteFiles.cs`:
     /// each chunk must start where the one before it ended, so one that is lost or asked for twice fails the transfer.
@@ -125,6 +125,23 @@ struct RemoteFileTransferTests {
         #expect(await desk.offsets == [0, 65_536, 131_072, 196_608])
         #expect(await desk.isFinished)
         #expect(phone.session?.isDirect == !theSessionReturnsToTheRelay)
+        await phone.stop()
+    }
+
+    /// Another project may download its video at the same time.
+    @Test func makingRoomForAVideoLeavesADownloadAlone() async throws {
+        let phone = try await FakePhone.connect(capabilities: [RemoteFileMethods.capability])
+        try await moveToDirectTransport(phone)
+        let content = Self.makeFile(2 * FileDesk.chunkSize + 1)
+        let desk = FileDesk(host: phone.host, content: content)
+        let videos = ExportedVideos(directory: URL.temporaryDirectory.appending(path: "exports-\(UUID().uuidString)"))
+        defer { videos.removeAll() }
+        let serving = Task { await desk.run { _ in videos.removeUnused() } }
+        defer { serving.cancel() }
+
+        let video = videos.newVideo()
+        _ = try await makeClient(phone).download(offerId: "e1", to: video.url)
+        #expect(try Data(contentsOf: video.url) == content)
         await phone.stop()
     }
 

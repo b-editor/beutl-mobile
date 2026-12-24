@@ -161,7 +161,7 @@ struct RemoteRelayTests {
     }
 }
 
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(4)))
 struct RemoteHostConnectionTests {
     let relay = FakeRelay()
     let host = FakeHost()

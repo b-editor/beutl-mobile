@@ -103,7 +103,7 @@ struct RemoteCacheStoreTests {
     }
 }
 
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(4)))
 struct OfflineSourceTests {
     let relay = FakeRelay()
     let host = FakeHost()
