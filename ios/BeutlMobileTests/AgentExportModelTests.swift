@@ -120,7 +120,8 @@ final class AgentExportModelTests {
 
     /// The request got lost, not the export: the desktop goes on with it.
     @Test func aVideoStillArrivesWhenCancellingFailed() async throws {
-        let model = makeModel()
+        // Asks nothing by itself: on a slow machine, such a question took the failure meant for the request to cancel.
+        let model = makeModel(pollInterval: .seconds(3600))
         try await startRunningExport(model)
         await source.failNextAction(RemoteHostOfflineError())
         model.cancel()
