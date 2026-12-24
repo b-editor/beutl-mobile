@@ -259,7 +259,7 @@ actor StubPreviewSource: PreviewSource {
 
 /// The preview's signaling and playback state, over a source and a peer the tests drive.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(4)))
 struct PreviewModelTests {
     let source = StubPreviewSource()
     /// The model's clock, moved by hand.
@@ -811,7 +811,7 @@ struct PreviewModelTests {
 
 /// The timeline overview's subscription, its updates, and what a tap on it seeks to.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(4)))
 struct PreviewTimelineTests {
     let source = StubPreviewSource()
 

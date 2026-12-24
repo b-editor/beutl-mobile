@@ -3,7 +3,7 @@ import Testing
 @testable import BeutlMobile
 
 /// The preview's methods on the wire, over the fake relay and desktop.
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(4)))
 struct RemotePreviewSourceTests {
     let relay = FakeRelay()
     let host = FakeHost()

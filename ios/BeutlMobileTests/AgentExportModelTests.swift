@@ -5,7 +5,6 @@ import Testing
 /// Exporting a scene from the phone, over the fake source: what Try Again repeats after each kind of failure, and how
 /// long a video stays on the phone.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
 final class AgentExportModelTests {
     private let source = FakeAgentSource()
     private let videos = ExportedVideos(

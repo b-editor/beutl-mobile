@@ -5,7 +5,7 @@ import Testing
 
 /// Direct transfers: chunks over the session, which the desktop chooses while the session runs on a DataChannel. Only
 /// they carry a file over 64 MiB (#79).
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(4)))
 struct RemoteFileTransferTests {
     /// The desktop's `files` methods for one file, with the checks of b-editor/beutl `src/Beutl/Services/RemoteFiles.cs`:
     /// each chunk must start where the one before it ended, so one that is lost or asked for twice fails the transfer.

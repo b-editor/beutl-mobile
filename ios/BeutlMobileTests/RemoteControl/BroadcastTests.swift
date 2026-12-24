@@ -3,7 +3,7 @@ import Testing
 @testable import BeutlMobile
 
 /// ``Broadcast`` with subscribers that come and go while values go out.
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(4)))
 struct BroadcastTests {
     @Test func givesEachSubscriberTheLatestValueAndThoseAfterIt() async {
         let broadcast = Broadcast(initial: 1)

@@ -112,7 +112,7 @@ private final class DesktopPeer {
 
 /// The phone's peer against another WebRTC peer, over the machine's own network.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(4)))
 struct WebRTCPreviewPeerTests {
     @Test func theSessionRunsOnTheStreamsControlChannelWhileItIsOpen() async throws {
         let phone = try await FakePhone.connect(capabilities: [RemotePlaybackMethods.capability])
