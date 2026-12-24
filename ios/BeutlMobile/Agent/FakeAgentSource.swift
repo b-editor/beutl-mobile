@@ -282,6 +282,7 @@ actor FakeAgentSource: AgentSource {
     }
 
     func cancelExport(exportId: String) async throws -> RemoteExport {
+        try await takeAction()
         guard let export = exports[exportId] else {
             throw RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "The export is not available.")
         }

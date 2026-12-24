@@ -112,6 +112,49 @@ final class AgentExportModelTests {
         #expect(await source.downloadedOffers.count == 1)
     }
 
+    /// Starts an export that runs until the source finishes it.
+    private func startRunningExport(_ model: AgentExportModel) async throws {
+        await source.holdExports()
+        model.start(scene: nil)
+        try await eventually("the export to run") { await MainActor.run { model.export?.exportId.isEmpty == false } }
+    }
+
+    /// The request got lost, not the export: the desktop goes on with it.
+    @Test func aVideoStillArrivesWhenCancellingFailed() async throws {
+        let model = makeModel()
+        try await startRunningExport(model)
+        await source.failNextAction(RemoteHostOfflineError())
+        model.cancel()
+        try await finish(model)
+        guard case .failed = model.phase else {
+            Issue.record("Expected a failure, got \(model.phase)")
+            return
+        }
+
+        await source.finishExports()
+        try await eventually("the video") {
+            await MainActor.run { if case .completed = model.phase { true } else { false } }
+        }
+        let started = await source.startedExports
+        #expect(try delivered(model) == started.first)
+        #expect(await source.downloadedOffers.count == 1)
+    }
+
+    @Test func stopsAskingForAnExportThatIsGone() async throws {
+        let model = makeModel(pollInterval: .milliseconds(5))
+        try await startRunningExport(model)
+        try await eventually("the export to be asked for") { [source] in await source.statusRequests > 0 }
+        // As after a restart of the desktop.
+        await source.forgetExports()
+        model.cancel()
+        try await finish(model)
+        try await eventually("the questions to end", polls: 20) { [source] in
+            let asked = await source.statusRequests
+            try? await Task.sleep(for: .milliseconds(100))
+            return await source.statusRequests == asked
+        }
+    }
+
     @Test func aFailedExportIsExportedAgain() async throws {
         let model = makeModel()
         await source.failNextAction(RemoteRPCError(code: RemoteErrorCodes.internalError, message: "No encoder."))

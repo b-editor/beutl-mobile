@@ -6,7 +6,8 @@ import Synchronization
 /// A video is not removed as soon as nothing offers it any more, since sharing it can go on after the export sheet has
 /// closed. It goes when the next one is downloaded, or when the app starts again.
 final class ExportedVideos: Sendable {
-    /// The video of one export. Its file stays for as long as something holds this, as the export sheet does.
+    /// The video of one export. Its file stays for as long as something holds this, as the project's screen does until
+    /// it closes or the scene is exported again.
     final class Video: Sendable {
         let url: URL
 

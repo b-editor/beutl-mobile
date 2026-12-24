@@ -28,6 +28,7 @@ final class AgentExportModel {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var attempt = 0
     @ObservationIgnored private var lastScene: String?
+    /// The export this model follows, until it has ended.
     @ObservationIgnored private var currentExportId: String?
 
     init(
@@ -88,8 +89,9 @@ final class AgentExportModel {
                     }
                     continuation.finish()
                 }
-                let poll = Task {
-                    while (try? await Task.sleep(for: pollInterval)) != nil {
+                let poll = Task { [weak self] in
+                    while (try? await Task.sleep(for: pollInterval)) != nil,
+                          self?.isRunning(initial.exportId) == true {
                         if let update = try? await source.exportStatus(exportId: initial.exportId) {
                             continuation.yield(update)
                         }
@@ -98,7 +100,6 @@ final class AgentExportModel {
                 defer { watch.cancel(); poll.cancel() }
                 for await update in updates {
                     guard !Task.isCancelled, self.attempt == myAttempt else { return }
-                    if update.state != .running { poll.cancel() }
                     await self.handle(update, attempt: myAttempt)
                     if update.state != .running { return }
                 }
@@ -193,9 +194,11 @@ final class AgentExportModel {
         }
     }
 
-    /// Shows what the desktop says about the running export. Once it has ended, what is said again changes nothing.
+    /// Shows what the desktop says about the export this model follows. Its end is told more than once and counts once,
+    /// also after a request to cancel it has failed: the export goes on then.
     private func handle(_ export: RemoteExport, attempt: Int) async {
-        guard self.attempt == attempt, case .running = phase else { return }
+        guard self.attempt == attempt, export.exportId == currentExportId else { return }
+        if export.state != .running { currentExportId = nil }
         switch export.state {
         case .running:
             phase = .running(export)
