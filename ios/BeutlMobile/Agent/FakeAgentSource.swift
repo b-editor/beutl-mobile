@@ -51,6 +51,11 @@ actor FakeAgentSource: AgentSource {
     /// The offers whose download was asked for, in order.
     private(set) var downloadedOffers: [String] = []
     private var nextDownloadError: (any Error)?
+    private var isHoldingExports = false
+    private var isHoldingDownloads = false
+    private var heldDownloads: [CheckedContinuation<Void, Never>] = []
+    /// How often `exports/status` was asked.
+    private(set) var statusRequests = 0
     private var exports: [String: RemoteExport] = [:]
     private var exportWatchers: [UUID: AsyncStream<RemoteExport>.Continuation] = [:]
     /// The providers `agents/providers` lists.
@@ -249,13 +254,26 @@ actor FakeAgentSource: AgentSource {
             exportId: id, projectId: projectId, scene: scene ?? "Main.scene", state: .completed,
             completedFrames: 30, totalFrames: 30, fileName: "export.mp4", mediaType: "video/mp4", offerId: id,
             message: nil)
-        exports[id] = export
         startedExports.append(export)
-        for continuation in exportWatchers.values { continuation.yield(export) }
+        guard !isHoldingExports else {
+            let running = RemoteExport(
+                exportId: id, projectId: projectId, scene: export.scene, state: .running, completedFrames: 0,
+                totalFrames: 30)
+            exports[id] = running
+            return running
+        }
+        finish(export)
         return export
     }
 
+    private func finish(_ export: RemoteExport, notifies: Bool = true) {
+        exports[export.exportId] = export
+        guard notifies else { return }
+        for continuation in exportWatchers.values { continuation.yield(export) }
+    }
+
     func exportStatus(exportId: String) async throws -> RemoteExport {
+        statusRequests += 1
         try await takeAction()
         guard let export = exports[exportId] else {
             throw RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "The export is not available.")
@@ -290,6 +308,9 @@ actor FakeAgentSource: AgentSource {
 
     func downloadExport(offerId: String, to destination: URL) async throws -> URL {
         downloadedOffers.append(offerId)
+        if isHoldingDownloads {
+            await withCheckedContinuation { heldDownloads.append($0) }
+        }
         if let error = nextDownloadError {
             nextDownloadError = nil
             throw error
@@ -428,6 +449,31 @@ actor FakeAgentSource: AgentSource {
     /// The next download of an export throws `error`.
     func failNextDownload(_ error: any Error) {
         nextDownloadError = error
+    }
+
+    /// Exports started from now on run until ``finishExports()``.
+    func holdExports() {
+        isHoldingExports = true
+    }
+
+    /// Finishes the exports that run, and tells the watchers unless the notification gets lost.
+    func finishExports(notifies: Bool = true) {
+        isHoldingExports = false
+        for export in startedExports where exports[export.exportId]?.state == .running {
+            finish(export, notifies: notifies)
+        }
+    }
+
+    /// Downloads wait until ``releaseDownloads()``, as a large video does.
+    func holdDownloads() {
+        isHoldingDownloads = true
+    }
+
+    func releaseDownloads() {
+        isHoldingDownloads = false
+        let held = heldDownloads
+        heldDownloads = []
+        for continuation in held { continuation.resume() }
     }
 
     /// Forgets the exports, as a desktop that has restarted.

@@ -20,15 +20,18 @@ final class AgentExportModel {
 
     let projectId: String
     @ObservationIgnored let source: any AgentSource
+    /// How often a running export is asked for, in case a notification was lost.
+    @ObservationIgnored private let pollInterval: Duration
     private(set) var phase: Phase = .idle
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var attempt = 0
     @ObservationIgnored private var lastScene: String?
     @ObservationIgnored private var currentExportId: String?
 
-    init(projectId: String, source: any AgentSource) {
+    init(projectId: String, source: any AgentSource, pollInterval: Duration = .seconds(2)) {
         self.projectId = projectId
         self.source = source
+        self.pollInterval = pollInterval
     }
 
     var export: RemoteExport? {
@@ -61,32 +64,35 @@ final class AgentExportModel {
         phase = .running(RemoteExport(
             exportId: "", projectId: projectId, scene: scene ?? "", state: .running, completedFrames: 0,
             totalFrames: 0))
-        let source = source, projectId = projectId
+        let source = source, projectId = projectId, pollInterval = pollInterval
         task = Task { [weak self] in
             do {
-                let changes = await source.exportChanges()
+                let notifications = await source.exportChanges()
                 let initial = try await source.startExport(projectId: projectId, scene: scene)
                 guard !Task.isCancelled, let self, self.attempt == myAttempt else { return }
                 self.currentExportId = initial.exportId
                 await self.handle(initial, attempt: myAttempt)
                 guard initial.state == .running, !Task.isCancelled else { return }
-                let poll = Task { [weak self] in
-                    while !Task.isCancelled {
-                        try? await Task.sleep(for: .seconds(2))
-                        guard let self, self.attempt == myAttempt, self.currentExportId == initial.exportId,
-                              self.isActive else { return }
-                        guard let update = try? await self.source.exportStatus(exportId: initial.exportId) else {
-                            continue
-                        }
-                        if update.state != .running {
-                            await self.handle(update, attempt: myAttempt)
-                            return
+                // One loop reads the notifications and the answers of the poll, so that the end of the export, which
+                // both tell, starts one download.
+                let (updates, continuation) = AsyncStream.makeStream(of: RemoteExport.self)
+                let watch = Task {
+                    for await update in notifications where update.exportId == initial.exportId {
+                        continuation.yield(update)
+                    }
+                    continuation.finish()
+                }
+                let poll = Task {
+                    while (try? await Task.sleep(for: pollInterval)) != nil {
+                        if let update = try? await source.exportStatus(exportId: initial.exportId) {
+                            continuation.yield(update)
                         }
                     }
                 }
-                defer { poll.cancel() }
-                for await update in changes where update.exportId == initial.exportId {
+                defer { watch.cancel(); poll.cancel() }
+                for await update in updates {
                     guard !Task.isCancelled, self.attempt == myAttempt else { return }
+                    if update.state != .running { poll.cancel() }
                     await self.handle(update, attempt: myAttempt)
                     if update.state != .running { return }
                 }
@@ -144,7 +150,7 @@ final class AgentExportModel {
                 // Asked before the download, which the desktop refuses in the same way for an export that is gone and
                 // for one that needs a direct transport: only the second is worth the wait for one.
                 let current = try await source.exportStatus(exportId: export.exportId)
-                await self?.handle(current, attempt: myAttempt)
+                await self?.download(current, attempt: myAttempt)
             } catch {
                 guard let self, !Task.isCancelled, self.attempt == myAttempt else { return }
                 if (error as? RemoteRPCError)?.code == RemoteErrorCodes.invalidParams {
@@ -181,8 +187,9 @@ final class AgentExportModel {
         }
     }
 
+    /// Shows what the desktop says about the running export. Once it has ended, what is said again changes nothing.
     private func handle(_ export: RemoteExport, attempt: Int) async {
-        guard self.attempt == attempt else { return }
+        guard self.attempt == attempt, case .running = phase else { return }
         switch export.state {
         case .running:
             phase = .running(export)
@@ -191,29 +198,34 @@ final class AgentExportModel {
         case .cancelled:
             phase = .failed(export.message ?? String(localized: "The export was cancelled."))
         case .completed:
-            guard let offer = export.offerId else {
-                phase = .failed(String(localized: "The desktop did not offer the exported video."))
-                return
-            }
-            phase = .downloading(export)
-            let directory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("beutl-exports", isDirectory: true)
-            let destination = directory.appendingPathComponent("\(export.exportId).mp4")
-            do {
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let url = try await source.downloadExport(offerId: offer, to: destination)
-                guard !Task.isCancelled, self.attempt == attempt else { return }
-                phase = .completed(export, url)
-            } catch is CancellationError {
-            } catch {
-                guard !Task.isCancelled, self.attempt == attempt else { return }
-                // The file is moved into place before downloadFinish; keep a finished local video even when the
-                // desktop acknowledgment was lost, without claiming the desktop confirmed it.
-                if FileManager.default.fileExists(atPath: destination.path) {
-                    phase = .completed(export, destination)
-                } else {
-                    phase = Self.downloadFailed(export, error)
-                }
+            await download(export, attempt: attempt)
+        }
+    }
+
+    private func download(_ export: RemoteExport, attempt: Int) async {
+        guard self.attempt == attempt else { return }
+        guard let offer = export.offerId else {
+            phase = .failed(String(localized: "The desktop did not offer the exported video."))
+            return
+        }
+        phase = .downloading(export)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("beutl-exports", isDirectory: true)
+        let destination = directory.appendingPathComponent("\(export.exportId).mp4")
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = try await source.downloadExport(offerId: offer, to: destination)
+            guard !Task.isCancelled, self.attempt == attempt else { return }
+            phase = .completed(export, url)
+        } catch is CancellationError {
+        } catch {
+            guard !Task.isCancelled, self.attempt == attempt else { return }
+            // The file is moved into place before downloadFinish; keep a finished local video even when the
+            // desktop acknowledgment was lost, without claiming the desktop confirmed it.
+            if FileManager.default.fileExists(atPath: destination.path) {
+                phase = .completed(export, destination)
+            } else {
+                phase = Self.downloadFailed(export, error)
             }
         }
     }

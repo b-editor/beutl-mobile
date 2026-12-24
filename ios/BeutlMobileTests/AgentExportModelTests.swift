@@ -78,6 +78,26 @@ struct AgentExportModelTests {
         #expect(await source.startedExports == [export])
     }
 
+    /// Both the notification and the answers to the model's own questions tell the end of an export.
+    @Test(arguments: [true, false]) func aFinishedExportIsDownloadedOnce(theNotificationArrives: Bool) async throws {
+        let model = AgentExportModel(projectId: "p", source: source, pollInterval: .milliseconds(5))
+        await source.holdExports()
+        await source.holdDownloads()
+        model.start(scene: nil)
+        try await eventually("the export to be asked for") { [source] in await source.statusRequests > 0 }
+        await source.finishExports(notifies: theNotificationArrives)
+        try await eventually("the download") { [source] in await !source.downloadedOffers.isEmpty }
+
+        // The video is on its way for as long as several more questions would take.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await source.downloadedOffers.count == 1)
+        await source.releaseDownloads()
+        try await finish(model)
+        let started = await source.startedExports
+        #expect(try delivered(model) == started.first)
+        #expect(await source.downloadedOffers.count == 1)
+    }
+
     @Test func aFailedExportIsExportedAgain() async throws {
         let model = makeModel()
         await source.failNextAction(RemoteRPCError(code: RemoteErrorCodes.internalError, message: "No encoder."))
