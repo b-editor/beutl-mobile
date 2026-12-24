@@ -46,6 +46,11 @@ actor FakeAgentSource: AgentSource {
     private(set) var sentFrames: [RemoteFrameAttachment] = []
     /// Material files attached to messages sent, in order.
     private(set) var sentFiles: [RemoteThreadFileAttachment] = []
+    /// The exports started, in order.
+    private(set) var startedExports: [RemoteExport] = []
+    /// The offers whose download was asked for, in order.
+    private(set) var downloadedOffers: [String] = []
+    private var nextDownloadError: (any Error)?
     private var exports: [String: RemoteExport] = [:]
     private var exportWatchers: [UUID: AsyncStream<RemoteExport>.Continuation] = [:]
     /// The providers `agents/providers` lists.
@@ -238,17 +243,20 @@ actor FakeAgentSource: AgentSource {
     }
 
     func startExport(projectId: String, scene: String?) async throws -> RemoteExport {
-        let id = "export-\(exports.count + 1)"
+        try await takeAction()
+        let id = "export-\(UUID().uuidString)"
         let export = RemoteExport(
             exportId: id, projectId: projectId, scene: scene ?? "Main.scene", state: .completed,
             completedFrames: 30, totalFrames: 30, fileName: "export.mp4", mediaType: "video/mp4", offerId: id,
             message: nil)
         exports[id] = export
+        startedExports.append(export)
         for continuation in exportWatchers.values { continuation.yield(export) }
         return export
     }
 
     func exportStatus(exportId: String) async throws -> RemoteExport {
+        try await takeAction()
         guard let export = exports[exportId] else {
             throw RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "The export is not available.")
         }
@@ -281,6 +289,11 @@ actor FakeAgentSource: AgentSource {
     }
 
     func downloadExport(offerId: String, to destination: URL) async throws -> URL {
+        downloadedOffers.append(offerId)
+        if let error = nextDownloadError {
+            nextDownloadError = nil
+            throw error
+        }
         let data = Data("fake exported video".utf8)
         try data.write(to: destination, options: .atomic)
         return destination
@@ -410,6 +423,16 @@ actor FakeAgentSource: AgentSource {
     /// cuts a large tool output; `threads/toolOutput` still returns the whole call.
     func setCutToolCalls(_ ids: Set<String>) {
         cutToolCalls = ids
+    }
+
+    /// The next download of an export throws `error`.
+    func failNextDownload(_ error: any Error) {
+        nextDownloadError = error
+    }
+
+    /// Forgets the exports, as a desktop that has restarted.
+    func forgetExports() {
+        exports = [:]
     }
 
     /// The next `threads/toolOutput` call throws `error`.

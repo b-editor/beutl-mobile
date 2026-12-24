@@ -145,15 +145,13 @@ struct RemoteFileTransferTests {
         await phone.stop()
     }
 
-    @Test func aRefusalStandsWhenNoDirectTransportComes() async throws {
+    @Test func aRefusedFileAsksForThePreviewWhenNoDirectTransportComes() async throws {
         let phone = try await FakePhone.connect(capabilities: [RemoteFileMethods.capability])
         let desk = FileDesk(host: phone.host, content: Self.makeFile(10))
         let serving = Task { await desk.run() }
         defer { serving.cancel() }
         let client = makeClient(phone, directTimeout: .milliseconds(20))
-        await #expect(throws: RemoteRPCError(
-            code: RemoteErrorCodes.invalidParams, message: "The file size is not valid."))
-        {
+        await #expect(throws: RemoteFileNeedsDirectTransportError()) {
             _ = try await client.download(offerId: "e1", to: URL.temporaryDirectory.appending(path: "unused.mp4"))
         }
         #expect(await desk.refusals == 1)

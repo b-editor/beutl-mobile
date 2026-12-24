@@ -463,9 +463,10 @@ Export Video (⋯ menu, or the full preview's header) starts an export of the sc
 still running, and opens a sheet. A finished or failed export gives way to a new one, as the project may have changed
 since. The sheet (medium and large detents) has a 112 pt ring: accent progress with the percentage while exporting and
 while saving to this phone, a green ring with a check when done, a red one with an exclamation mark on failure. Under
-it the title (Exporting on the desktop…, Saving to this phone…, the file's name, The export didn't finish) and the
-frame count or the error. Actions: Cancel Export (destructive) while exporting; Share (primary) and Save to Photos
-(secondary, "Saved to Photos" once done) when complete; Try Again on failure.
+it the title (Exporting on the desktop…, Saving to this phone…, the file's name, The export didn't finish, The
+download didn't finish) and the frame count or the error. Actions: Cancel Export (destructive) while exporting; Share
+(primary) and Save to Photos (secondary, "Saved to Photos" once done) when complete; Try Again on failure. When only
+the download failed, Try Again downloads the finished video again; it exports again when the desktop no longer has it.
 
 ## 6. Motion and feedback catalogue
 
@@ -529,7 +530,7 @@ Feedback rules:
 | Conversation | `Agent/AgentThreadView.swift`, `Agent/AgentRowViews.swift`, `Agent/AgentComposer.swift`, `Agent/AgentNewThreadView.swift`, `Agent/AgentSurfaceViews.swift` | `AgentThreadModelTests`, `AgentThreadActionTests`, `AgentComposerTests`, `AgentUiSurfaceTests` |
 | Full preview and timeline | `Preview/PreviewView.swift`, `Preview/PreviewTimelineOverview.swift`, `Agent/PreviewAgentComposer.swift` | `PreviewModelTests`, `PreviewComposerTests` |
 | Frame annotation | `Preview/PreviewFrameAnnotation.swift` | `PreviewFrameAnnotationTests` |
-| Export | `Agent/AgentExportModel.swift` | — |
+| Export | `Agent/AgentExportModel.swift` | `AgentExportModelTests` |
 | Offline cache / read-only | `RemoteControl/RemoteCacheStore.swift`, `Projects/RemoteProjectListSource.swift`, `Agent/RemoteAgentSource.swift` | `OfflineCacheTests` |
 
 Screenshots with made-up data: launch with `-BeutlFakeData connected` (or `approval`, `control-off`, `offline`,
