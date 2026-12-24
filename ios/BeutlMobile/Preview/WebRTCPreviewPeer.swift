@@ -13,7 +13,8 @@ final class PreviewVideoTrack {
 }
 
 /// A ``PreviewPeer`` on WebRTC (stasel/WebRTC, Google's libwebrtc): a receive-only peer connection made as the Beutl
-/// Web viewer makes it, so the desktop answers it with the same VP8 stream.
+/// Web viewer makes it, so the desktop answers it with the same VP8 stream. Its control channel can carry the remote
+/// control session (``PreviewControlChannel``).
 @MainActor
 final class WebRTCPreviewPeer: PreviewPeer {
     /// One factory for the app: it owns WebRTC's threads. It plays audio through ``PlaybackOnlyAudioDevice``, so the
@@ -31,13 +32,20 @@ final class WebRTCPreviewPeer: PreviewPeer {
     private(set) var picture: PreviewPicture = .none
     private let connection: RTCPeerConnection?
     private let observer: Observer
-    /// Kept so the negotiated channels stay open; the phone does not use them yet.
+    private let control: PreviewControlChannel
+    /// Kept so the negotiated channels stay open. The phone does not use `beutl-playback`.
     private var channels: [RTCDataChannel] = []
 
-    init(iceServers: [RemoteIceServer], relayOnly: Bool = false) {
+    /// - Parameter onControlTransport: takes ownership of the transports of the control channel, on a thread of WebRTC's.
+    init(
+        iceServers: [RemoteIceServer], relayOnly: Bool = false,
+        onControlTransport: @escaping @Sendable (any RemoteTransport) -> Void = { _ in }
+    ) {
         let (events, continuation) = AsyncStream.makeStream(of: PreviewPeerEvent.self)
         self.events = events
-        let observer = Observer(continuation: continuation)
+        let control = PreviewControlChannel(onTransport: onControlTransport)
+        self.control = control
+        let observer = Observer(continuation: continuation, control: control)
         self.observer = observer
         let (frames, frameContinuation) = AsyncStream.makeStream(of: UIImage.self)
         self.frames = frames
@@ -74,7 +82,9 @@ final class WebRTCPreviewPeer: PreviewPeer {
             channel.isNegotiated = true
             channel.channelId = id
             channel.isOrdered = true
-            if let made = connection.dataChannel(forLabel: label, configuration: channel) { channels.append(made) }
+            guard let made = connection.dataChannel(forLabel: label, configuration: channel) else { continue }
+            if label == "beutl-control" { made.delegate = observer }
+            channels.append(made)
         }
         if let track = videoTransceiver?.receiver.track as? RTCVideoTrack {
             picture = .video(PreviewVideoTrack(track: track))
@@ -115,6 +125,8 @@ final class WebRTCPreviewPeer: PreviewPeer {
     }
 
     func close() {
+        // First, so that the session leaves the channel before it goes.
+        control.close()
         if case .video(let video) = picture {
             video.track.remove(frameRenderer)
         }
@@ -172,12 +184,15 @@ final class WebRTCPreviewPeer: PreviewPeer {
         }
     }
 
-    /// The peer connection's delegate, called on WebRTC's signaling thread: it only forwards to the event stream.
-    private final class Observer: NSObject, RTCPeerConnectionDelegate, @unchecked Sendable {
+    /// The delegate of the peer connection and of its control channel, called on WebRTC's signaling thread: it only
+    /// forwards to the event stream and to the ``PreviewControlChannel``.
+    private final class Observer: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate, @unchecked Sendable {
         private let continuation: AsyncStream<PreviewPeerEvent>.Continuation
+        private let control: PreviewControlChannel
 
-        init(continuation: AsyncStream<PreviewPeerEvent>.Continuation) {
+        init(continuation: AsyncStream<PreviewPeerEvent>.Continuation, control: PreviewControlChannel) {
             self.continuation = continuation
+            self.control = control
         }
 
         func finish() { continuation.finish() }
@@ -196,7 +211,29 @@ final class WebRTCPreviewPeer: PreviewPeer {
             case .closed: .closed
             @unknown default: .connecting
             }
+            control.peerChanged(isConnected: state == .connected)
             continuation.yield(.state(state))
+        }
+
+        func dataChannelDidChangeState(_ dataChannel: RTCDataChannel) {
+            switch dataChannel.readyState {
+            case .open:
+                control.opened { frame in
+                    dataChannel.sendData(RTCDataBuffer(data: Data(frame.utf8), isBinary: false))
+                }
+            case .closing, .closed:
+                control.closed()
+            case .connecting:
+                break
+            @unknown default:
+                break
+            }
+        }
+
+        func dataChannel(_ dataChannel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
+            // A frame is text; anything else is not the desktop's.
+            guard !buffer.isBinary else { return }
+            control.received(String(decoding: buffer.data, as: UTF8.self))
         }
 
         func peerConnection(_ peerConnection: RTCPeerConnection, didChange stateChanged: RTCSignalingState) {}

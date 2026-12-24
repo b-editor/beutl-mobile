@@ -19,18 +19,21 @@ final class RemoteFileTransferClient: Sendable {
     let connection: RemoteHostConnection
     private let http: RemoteFileHTTP
     private let timeout: Duration
+    private let directTimeout: Duration
     private let allowedOrigin: URL?
 
     /// The desktop caps transfers at 64 MiB; relay fallback keeps whole-file AES-GCM buffers bounded by the same limit.
     static let maxRelayFileSize = 64 * 1024 * 1024
     static let maxDirectFileSize = 4 * 1024 * 1024 * 1024
 
+    /// - Parameter directTimeout: how long a file the desktop does not send over the relay waits for a direct transport.
     init(connection: RemoteHostConnection, http: @escaping RemoteFileHTTP, allowedOrigin: URL? = nil,
-         timeout: Duration = .seconds(600)) {
+         timeout: Duration = .seconds(600), directTimeout: Duration = .seconds(30)) {
         self.connection = connection
         self.http = http
         self.allowedOrigin = allowedOrigin
         self.timeout = timeout
+        self.directTimeout = directTimeout
     }
 
     static let defaultHTTP: RemoteFileHTTP = { request in
@@ -117,9 +120,7 @@ final class RemoteFileTransferClient: Sendable {
 
     /// Downloads a file the desktop offers to a local URL.
     func download(offerId: String, to destination: URL) async throws -> URL {
-        let begin = try JSONValue.encode(RemoteFileDownloadParams(offerId: offerId))
-        let result = try await connection.request(RemoteFileMethods.downloadBegin, params: begin, timeout: timeout)
-        let transfer = try decode(RemoteFileTransfer.self, from: result, method: RemoteFileMethods.downloadBegin)
+        let transfer = try await beginDownload(offerId: offerId)
         let fileManager = FileManager.default
         try fileManager.createDirectory(
             at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -223,6 +224,21 @@ final class RemoteFileTransferClient: Sendable {
         }
         _ = try await finishTask.value
         return destination
+    }
+
+    /// Begins a download. The desktop refuses a file over the relay's limit while the session is on the relay, as it is
+    /// for a moment after the app came back to a finished export: once the preview has taken the session to a direct
+    /// transport, the desktop is asked again.
+    private func beginDownload(offerId: String) async throws -> RemoteFileTransfer {
+        let params = try JSONValue.encode(RemoteFileDownloadParams(offerId: offerId))
+        let result: JSONValue
+        do {
+            result = try await connection.request(RemoteFileMethods.downloadBegin, params: params, timeout: timeout)
+        } catch let refusal as RemoteRPCError where refusal.code == RemoteErrorCodes.invalidParams {
+            guard await connection.waitForDirectTransport(timeout: directTimeout) else { throw refusal }
+            result = try await connection.request(RemoteFileMethods.downloadBegin, params: params, timeout: timeout)
+        }
+        return try decode(RemoteFileTransfer.self, from: result, method: RemoteFileMethods.downloadBegin)
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from value: JSONValue, method: String) throws -> T {
