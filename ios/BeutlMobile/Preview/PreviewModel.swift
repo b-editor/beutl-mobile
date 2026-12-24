@@ -91,14 +91,14 @@ final class PreviewModel {
     private(set) var isMuted: Bool
     /// Whether the phone's network is one to save data on, and whether an agent works on the project. The screen
     /// keeps both up to date.
-    @ObservationIgnored var isMetered = false { didSet { qualityMayHaveChanged() } }
-    @ObservationIgnored var agentWorks = false { didSet { qualityMayHaveChanged() } }
+    @ObservationIgnored var isMetered = false { didSet { sendQualityIfNeeded() } }
+    @ObservationIgnored var agentWorks = false { didSet { sendQualityIfNeeded() } }
     /// The scene is about to play: the quality for playing goes out first.
     @ObservationIgnored private var isStarting = false
-    /// The last quality the desktop took for the current stream.
+    /// The quality the desktop took for the current stream; nil while that is not known.
     @ObservationIgnored private var sentQuality: RemotePreviewQuality?
-    /// The quality's request while it is out: one at a time.
-    @ObservationIgnored private var qualityTask: Task<Void, Never>?
+    /// The task that sends the quality, one request at a time.
+    @ObservationIgnored private var qualityTask: Task<Void, any Error>?
 
     init(
         projectId: String, source: any PreviewSource, iceServers: [RemoteIceServer] = PreviewIceServers.standard,
@@ -191,6 +191,9 @@ final class PreviewModel {
         timelineScene = nil
         offerAccepted = false
         sentQuality = nil
+        // A request that waits for the connection must not reach the project's next stream.
+        qualityTask?.cancel()
+        _ = await qualityTask?.result
         if hadStream || hadTimeline {
             let source = source, projectId = projectId
             let cleanup = Task.detached {
@@ -251,39 +254,47 @@ final class PreviewModel {
     func setDataUse(_ use: PreviewDataUse) {
         dataUse = use
         settings.dataUse = use
-        qualityMayHaveChanged()
+        peer?.setMuted(isSilent)
+        sendQualityIfNeeded()
     }
 
-    /// The desktop has a stream at another quality than ``requestedQuality``.
+    /// The desktop has a stream at another quality than ``requestedQuality``, or may have.
     private var needsQuality: Bool { isRunning && offerAccepted && sentQuality != requestedQuality }
 
-    private func qualityMayHaveChanged() {
-        guard needsQuality else { return }
-        Task { await sendQualityIfNeeded() }
-    }
-
-    /// Asks the desktop for ``requestedQuality`` unless it has it, and returns once it has. A request already out may
-    /// be for another quality, so its answer comes first.
-    private func sendQualityIfNeeded() async {
-        while qualityTask != nil || needsQuality, !Task.isCancelled {
-            let task = qualityTask ?? Task {
-                let mode = requestedQuality, connection = connectionId
-                // An older desktop without the method keeps the stream it has; do not ask again for this mode.
-                try? await source.setQuality(projectId: projectId, mode: mode)
-                if connectionId == connection, !Task.isCancelled { sentQuality = mode }
-                qualityTask = nil
+    /// Asks the desktop for ``requestedQuality`` until it has it, and returns the task that does. When a request
+    /// fails, as after too long without a connection, the next change or stream asks again.
+    @discardableResult
+    private func sendQualityIfNeeded() -> Task<Void, any Error>? {
+        if qualityTask == nil, needsQuality {
+            qualityTask = Task {
+                defer { qualityTask = nil }
+                while needsQuality {
+                    let mode = requestedQuality, connection = connectionId
+                    // A request that fails may have reached the desktop all the same.
+                    sentQuality = nil
+                    do {
+                        try await source.setQuality(projectId: projectId, mode: mode)
+                    } catch let error as RemoteRPCError where error.code == RemoteErrorCodes.methodNotFound {
+                        // An older desktop keeps the stream it has.
+                    } catch where connectionId != connection && !Task.isCancelled {
+                        // Another stream took its place meanwhile and is asked for next.
+                    }
+                    if connectionId == connection { sentQuality = mode }
+                }
             }
-            qualityTask = task
-            await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         }
+        return qualityTask
     }
 
     // MARK: Sound
 
+    /// Whether the stream's sound is off: the user muted it, or saving data leaves it out.
+    var isSilent: Bool { isMuted || dataUse == .saving }
+
     func setMuted(_ isMuted: Bool) {
         self.isMuted = isMuted
         settings.isMuted = isMuted
-        peer?.setMuted(isMuted)
+        peer?.setMuted(isSilent)
     }
 
     // MARK: Actions
@@ -308,10 +319,13 @@ final class PreviewModel {
         // The desktop runs requests side by side and sends no sound at the lower quality: raising it first keeps the
         // start of the scene's sound.
         isStarting = true
-        await sendQualityIfNeeded()
-        await act { [projectId] in try await $0.play(projectId: projectId) }
+        let raising = sendQualityIfNeeded()
+        await act { [projectId] source in
+            try await raising?.value
+            return try await source.play(projectId: projectId)
+        }
         isStarting = false
-        qualityMayHaveChanged()
+        sendQualityIfNeeded()
     }
 
     func step(by frames: Int) async {
@@ -463,7 +477,7 @@ final class PreviewModel {
         }
         playback = state
         playbackReceivedAt = clock()
-        qualityMayHaveChanged()
+        sendQualityIfNeeded()
     }
 
     private func handle(_ signal: RemotePreviewSignal) async {
@@ -546,7 +560,7 @@ final class PreviewModel {
         }
         let peer = source.makePeer(projectId: projectId, iceServers: servers, relayOnly: relayOnly)
         self.peer = peer
-        peer.setMuted(isMuted)
+        peer.setMuted(isSilent)
         picture = peer.picture
         let events = peer.events
         peerTask = Task { [weak self] in
@@ -573,7 +587,7 @@ final class PreviewModel {
             let waiting = localCandidates
             localCandidates = []
             for candidate in waiting { await send(candidate, connectionId: id) }
-            await sendQualityIfNeeded()
+            sendQualityIfNeeded()
         } catch is CancellationError {
         } catch {
             guard connectionId == id else { return }

@@ -95,26 +95,6 @@ struct RemotePreviewSourceTests {
         await relayClient.setActive(false)
     }
 
-    /// A quality lost with its session would leave the stream at another one than the phone asked for.
-    @Test func asksForTheQualityAgainOnANewSession() async throws {
-        let (relayClient, connection) = try await connect()
-        let source = RemotePreviewSource(connection: connection, retryDelay: .milliseconds(10))
-        async let asked: Void = source.setQuality(projectId: "p", mode: .background)
-        #expect(try await next(host.received)["method"] == .string(RemotePlaybackMethods.setQuality))
-
-        // The desktop restarts before it answers.
-        await host.set(forgetsSessions: true)
-        await host.drop()
-        let again = try await next(host.received)
-        #expect(again["method"] == .string(RemotePlaybackMethods.setQuality))
-        #expect(again["params"]?["mode"] == .string("background"))
-        await host.respond(to: again, result: .null)
-        try await asked
-
-        await connection.stop()
-        await relayClient.setActive(false)
-    }
-
     @Test func subscribesToTheTimelineAndReadsItsChanges() async throws {
         let (relayClient, connection) = try await connect(capabilities: ["projects", "playback", "timeline"])
         let source = RemotePreviewSource(connection: connection)

@@ -84,6 +84,8 @@ actor StubPreviewSource: PreviewSource {
     var playErrors: [any Error] = []
     /// Thrown by the next `playback/pause` calls, in order.
     var pauseErrors: [any Error] = []
+    /// Thrown by the next `preview/setQuality` calls, in order.
+    var qualityErrors: [any Error] = []
     /// Thrown by the next `timeline/subscribe` calls, in order.
     var timelineErrors: [any Error] = []
     /// The TURN configuration for the next relayed attempts; standard STUN when nil.
@@ -119,11 +121,16 @@ actor StubPreviewSource: PreviewSource {
         for waiter in waiting.removeValue(forKey: method) ?? [] { waiter.resume() }
     }
 
+    /// Whether a call of a held method still waits.
+    func isWaiting(_ method: String) -> Bool { waiting[method] != nil }
+
     func setStateErrors(_ errors: [any Error]) { stateErrors = errors }
 
     func setPlayErrors(_ errors: [any Error]) { playErrors = errors }
 
     func setPauseErrors(_ errors: [any Error]) { pauseErrors = errors }
+
+    func setQualityErrors(_ errors: [any Error]) { qualityErrors = errors }
 
     func setTimelineErrors(_ errors: [any Error]) { timelineErrors = errors }
 
@@ -214,7 +221,14 @@ actor StubPreviewSource: PreviewSource {
     }
 
     func setQuality(projectId: String, mode: RemotePreviewQuality) async throws {
-        await record(.setQuality(mode), method: RemotePlaybackMethods.setQuality)
+        // As RemoteSession does: cancelling the task ends the wait for the answer.
+        await withTaskCancellationHandler {
+            await record(.setQuality(mode), method: RemotePlaybackMethods.setQuality)
+        } onCancel: {
+            Task { await self.release(RemotePlaybackMethods.setQuality) }
+        }
+        try Task.checkCancellation()
+        if !qualityErrors.isEmpty { throw qualityErrors.removeFirst() }
     }
 
     func close(projectId: String) async {
@@ -615,6 +629,43 @@ struct PreviewModelTests {
             == [.setQuality(.full), .setQuality(.background), .setQuality(.full), .play])
     }
 
+    @Test func playingStartsNothingWhileTheQualityCannotBeRaised() async throws {
+        let model = makeModel()
+        model.isMetered = true
+        model.agentWorks = true
+        let task = try await start(model)
+        defer { task.cancel() }
+        try await waitUntil("background quality") { await self.qualities() == [.background] }
+
+        // The connection was gone for too long: the desktop would play without sound.
+        let late = RemoteRequestTimeoutError(method: RemotePlaybackMethods.setQuality)
+        await source.setQualityErrors([late])
+        await model.togglePlay()
+        #expect(model.actionError == late.errorDescription)
+        try await waitUntil("background quality again") { await self.qualities() == [.background, .full, .background] }
+        #expect(await !playbackCalls().contains(.play))
+
+        await model.togglePlay()
+        #expect(model.actionError == nil)
+        #expect(await playbackCalls().suffix(2) == [.setQuality(.full), .play])
+    }
+
+    @Test func leavingDropsAQualityRequestStillOnItsWay() async throws {
+        let model = makeModel()
+        model.isMetered = true
+        let task = try await start(model)
+        try await waitUntil("full quality") { await self.qualities() == [.full] }
+        await source.hold(RemotePlaybackMethods.setQuality)
+        model.agentWorks = true
+        try await waitUntil("the lower quality's request") { await source.isWaiting(RemotePlaybackMethods.setQuality) }
+
+        // It would change the next stream of the project once the connection is back.
+        task.cancel()
+        await task.value
+        #expect(await !source.isWaiting(RemotePlaybackMethods.setQuality))
+        #expect(await source.calls.last == .close)
+    }
+
     @Test func aRefusedPlayLowersTheQualityAgain() async throws {
         await source.setPlayErrors([RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "No.")])
         let model = makeModel()
@@ -643,6 +694,21 @@ struct PreviewModelTests {
         source.peers.last?.emit(.state(.failed))
         try await waitUntil("a new peer") { source.peers.all.count == 2 }
         #expect(source.peers.last?.isMuted == true)
+    }
+
+    @Test func savingDataIsSilentOnThePhoneToo() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+
+        // The button shows no sound at once, also while the desktop still sends it.
+        model.setDataUse(.saving)
+        #expect(model.isSilent)
+        #expect(source.peers.last?.isMuted == true)
+
+        model.setDataUse(.automatic)
+        #expect(!model.isSilent)
+        #expect(source.peers.last?.isMuted == false)
     }
 
     @Test func theNextProjectKeepsTheSoundAndTheDataUse() {
@@ -710,7 +776,9 @@ struct PreviewModelTests {
         await second.value
     }
 
-    @Test func aLateQualityReplyDoesNotSkipTheNextOffer() async throws {
+    @Test(arguments: [false, true])
+    func aLateQualityReplyDoesNotSkipTheNextOffer(isError: Bool) async throws {
+        if isError { await source.setQualityErrors([RemoteSessionClosedError(reason: nil)]) }
         let model = makeModel()
         await source.hold(RemotePlaybackMethods.setQuality)
         let task = try await start(model)

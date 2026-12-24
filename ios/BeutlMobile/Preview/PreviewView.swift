@@ -397,17 +397,16 @@ struct PreviewMuteButton: View {
     var size: CGFloat?
 
     var body: some View {
-        let isSilent = model.isMuted || model.dataUse == .saving
         Button {
             model.setMuted(!model.isMuted)
         } label: {
-            Image(systemName: isSilent ? "speaker.slash" : "speaker.wave.2")
+            Image(systemName: model.isSilent ? "speaker.slash" : "speaker.wave.2")
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: size, height: size)
                 .contentShape(.rect)
         }
         .disabled(model.dataUse == .saving)
-        .accessibilityLabel(isSilent ? "Unmute" : "Mute")
+        .accessibilityLabel(model.isSilent ? "Unmute" : "Mute")
     }
 }
 
