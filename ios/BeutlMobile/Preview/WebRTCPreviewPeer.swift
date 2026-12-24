@@ -33,6 +33,8 @@ final class WebRTCPreviewPeer: PreviewPeer {
     private let connection: RTCPeerConnection?
     private let observer: Observer
     private let control: PreviewControlChannel
+    /// The stream's audio.
+    private(set) var sound: RTCMediaStreamTrack?
     /// Kept so the negotiated channels stay open. The phone does not use `beutl-playback`.
     private var channels: [RTCDataChannel] = []
 
@@ -76,7 +78,7 @@ final class WebRTCPreviewPeer: PreviewPeer {
         // Audio is offered as the Beutl Web viewer does: the desktop sends what its own player plays.
         let audio = RTCRtpTransceiverInit()
         audio.direction = .recvOnly
-        connection.addTransceiver(of: .audio, init: audio)
+        sound = connection.addTransceiver(of: .audio, init: audio)?.receiver.track
         for (label, id) in [("beutl-playback", Int32(0)), ("beutl-control", Int32(1))] {
             let channel = RTCDataChannelConfiguration()
             channel.isNegotiated = true
@@ -122,6 +124,10 @@ final class WebRTCPreviewPeer: PreviewPeer {
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }
             }
         }
+    }
+
+    func setMuted(_ isMuted: Bool) {
+        sound?.isEnabled = !isMuted
     }
 
     func close() {

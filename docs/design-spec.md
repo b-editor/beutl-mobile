@@ -135,8 +135,8 @@ Signed in
   chosen project in the detail column, or "No Project Selected". On a phone the same `path` state pushes it, so a
   project stays open when the window changes width.
 - The project is held open on the desktop while its screen is shown; leaving the screen closes this phone's hold.
-- The stream runs while the project is open and the app is in the foreground, at `full` quality: the picture is
-  always shown sharp, on the stage or in the preview pane.
+- The stream runs while the project is open and the app is in the foreground, at the quality the user's data use
+  picks (§5.5, Sound and data use).
 
 ## 4. The stage
 
@@ -160,8 +160,9 @@ The stage is the project's live picture over its conversation on a phone held up
 
 The open stage carries, over a bottom gradient: a status chip at the top-leading corner (Connecting…, Try Again on
 failure, Desktop is offline), a glass play/pause circle and a glass timecode capsule (`0:12 / 0:45`) at the bottom
-left, an Open Preview glass circle at the bottom right, and a 2 pt line along the bottom edge for the playhead's share
-of the scene. Only the shown size's controls exist, so the hidden ones are neither tapped nor read out.
+left, mute and Open Preview glass circles at the bottom right, and a 2 pt line along the bottom edge for the
+playhead's share of the scene. Only the shown size's controls exist, so the hidden ones are neither tapped nor read
+out.
 
 ### Behaviour
 
@@ -304,7 +305,7 @@ sheet says the desktop is offline.
   ago"; a checkmark on the one shown, an accent dot when unread. The footer says "Older threads are on the desktop."
   when the desktop capped the list.
 - The ⋯ menu: New Thread, Threads; Open Preview, Scene (when the project has more than one), Export Video. In the wide
-  layout New Thread is also a toolbar button.
+  layout New Thread and the preview's mute are toolbar buttons.
 
 #### Conversation
 
@@ -393,7 +394,7 @@ Implementation: [`PreviewView`](../ios/BeutlMobile/Preview/PreviewView.swift).
 
 ```text
 ┌──────────────────────────────┐
-│ ⌄        Main ⌄           ⇪  │  close · scenes · Export
+│ ⌄        Main ⌄        ♪  ⇪  │  close · scenes · mute · Export
 │          Launch Teaser       │
 │ ┌──────────────────────────┐ │
 │ │         player           │ │
@@ -407,18 +408,18 @@ Implementation: [`PreviewView`](../ios/BeutlMobile/Preview/PreviewView.swift).
 └──────────────────────────────┘
 ```
 
-- **Header** (phone): close (chevron down), the scene's name over the project's with a title menu of the scenes, and
-  Export Video.
+- **Header** (phone): close (chevron down), the scene's name over the project's with a title menu of the scenes, mute
+  and Export Video.
 - **Player**: the scene's aspect ratio across the width, at most 52% of the pane's height and no taller than what the
   controls leave; radius 20 with a `borderStrong` hairline. Over it: "Connecting to the desktop…" in a glass capsule;
   a failure panel with Try Again; offline, "Desktop is offline. Preview is unavailable."
 - **Scrubber**: the system slider in accent; under it the playhead's timecode, the frame rate and the last frame's
   timecode (caption, monospaced digits), updated up to 30 times a second while playing. VoiceOver: "Playhead" with
   the timecode.
-- **Transport**: the resolution menu (glass capsule: Full / Half / Quarter with pixel sizes) on the leading side;
-  previous frame (46 pt glass), play/pause (62 pt accent circle with a glow) and next frame centred, frame steps
-  repeating while held; Mark Frame and Full Screen (42 pt glass) on the trailing side. Below 360 pt of width the
-  tools take a row of their own above the playback buttons. Space toggles play/pause.
+- **Transport**: the resolution menu (glass capsule: Full / Half / Quarter with pixel sizes, then Data Use) on the
+  leading side; previous frame (46 pt glass), play/pause (62 pt accent circle with a glow) and next frame centred,
+  frame steps repeating while held; Mark Frame and Full Screen (42 pt glass) on the trailing side. Below 360 pt of
+  width the tools take a row of their own above the playback buttons. Space toggles play/pause.
 - **Timeline overview**: fills the height left (`surface`, radius 20, hairline); hidden while shorter than its
   header, ruler and one row. One row per track with elements in the desktop's order and colours; pinch zooms
   between fit and the line's maximum; tapping an element seeks to its start, tapping the ruler or a gap seeks there;
@@ -428,6 +429,23 @@ Implementation: [`PreviewView`](../ios/BeutlMobile/Preview/PreviewView.swift).
   draft and says why.
 - With the keyboard up, the timeline gives up its room before the player does; once that room is gone, the player
   shrinks to keep the controls in view (#41 tracks keeping it whole).
+
+#### Sound and data use
+
+- **Mute** turns the preview's sound off on this phone, which silent mode does not: the preview plays in the
+  `playback` category. It is on the stage, in the full preview's header, in the wide layout's toolbar and in full
+  screen, and it is kept for every project and launch.
+- **Data Use**, in the resolution menu, is kept the same way:
+
+| Choice | Stream quality (`preview/setQuality`) |
+| --- | --- |
+| Automatic | `full`; `background` on a mobile network, a Personal Hotspot or in Low Data Mode, while an agent works and the scene is paused |
+| Always Full Quality | `full` |
+| Always Save Data | `background`: 4 frames a second, no sound; mute is dimmed |
+
+- The desktop codes a paused picture until it is sharp and then sends nothing until it changes. So a lower quality
+  saves data only while an agent changes the picture, and Automatic lowers it only then.
+- Play raises the quality before the scene starts, so its sound is there from the first frame.
 
 #### Marking a frame
 
@@ -446,9 +464,9 @@ Implementation: [`PreviewView`](../ios/BeutlMobile/Preview/PreviewView.swift).
 #### Full screen
 
 Black, the player filling the screen; a tap shows or hides the controls, which hide by themselves three seconds after
-the last touch while playing and stay while scrubbing or showing an error. At the top: close, the scene's name and
-the resolution menu; at the bottom a glass panel (radius 28) with the scrubber and the transport. The status bar and
-the home indicator hide with the controls.
+the last touch while playing and stay while scrubbing or showing an error. At the top: close, the scene's name, mute
+and the resolution menu; at the bottom a glass panel (radius 28) with the scrubber and the transport. The status bar
+and the home indicator hide with the controls.
 
 ### 5.6 Wide layout
 
@@ -529,7 +547,7 @@ Feedback rules:
 | Project list | `Projects/ProjectListView.swift`, `Projects/ProjectCards.swift`, `Projects/NewProjectSheet.swift` | `ProjectListModelTests` |
 | Project screen and stage | `Agent/AgentProjectView.swift`, `Agent/ProjectStage.swift`, `Agent/AgentBackdrop.swift`, `Agent/ThreadListSheet.swift` | `ProjectStageLayoutTests` |
 | Conversation | `Agent/AgentThreadView.swift`, `Agent/AgentRowViews.swift`, `Agent/AgentComposer.swift`, `Agent/AgentNewThreadView.swift`, `Agent/AgentSurfaceViews.swift` | `AgentThreadModelTests`, `AgentThreadActionTests`, `AgentComposerTests`, `AgentUiSurfaceTests` |
-| Full preview and timeline | `Preview/PreviewView.swift`, `Preview/PreviewTimelineOverview.swift`, `Agent/PreviewAgentComposer.swift` | `PreviewModelTests`, `PreviewComposerTests` |
+| Full preview and timeline | `Preview/PreviewView.swift`, `Preview/PreviewSettings.swift`, `Preview/PreviewTimelineOverview.swift`, `Agent/PreviewAgentComposer.swift` | `PreviewModelTests`, `PreviewComposerTests` |
 | Frame annotation | `Preview/PreviewFrameAnnotation.swift` | `PreviewFrameAnnotationTests` |
 | Export | `Agent/AgentExportModel.swift`, `Agent/ExportedVideos.swift` | `AgentExportModelTests`, `ExportedVideosTests` |
 | Offline cache / read-only | `RemoteControl/RemoteCacheStore.swift`, `Projects/RemoteProjectListSource.swift`, `Agent/RemoteAgentSource.swift` | `OfflineCacheTests` |

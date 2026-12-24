@@ -13,8 +13,7 @@ import UIKit
 ///
 /// While it runs it also watches the played scene's timeline (`timeline/subscribe`), follows scene switches by
 /// subscribing again with the new scene, and unsubscribes when it stops. The stream stays open while the project is
-/// open: the agent screen shows its frames as the blurred backdrop, and ``setQuality(_:)`` asks for the desktop's
-/// lower-rate `background` stream there and `full` on the preview.
+/// open, at the quality that ``PreviewDataUse`` picks for the network, the agent and the playback.
 @MainActor
 @Observable
 final class PreviewModel {
@@ -86,15 +85,24 @@ final class PreviewModel {
     @ObservationIgnored private var timelineScene: String?
     /// The desktop has no `timeline` methods: never ask again.
     @ObservationIgnored private var timelineUnsupported = false
-    /// The stream quality the screens ask for, and the last one the desktop took.
-    private(set) var requestedQuality: RemotePreviewQuality
+    @ObservationIgnored private let settings: PreviewSettings
+    /// How much data the stream may use, and whether its sound is off; remembered for every project and launch.
+    private(set) var dataUse: PreviewDataUse
+    private(set) var isMuted: Bool
+    /// Whether the phone's network is one to save data on, and whether an agent works on the project. The screen
+    /// keeps both up to date.
+    @ObservationIgnored var isMetered = false { didSet { qualityMayHaveChanged() } }
+    @ObservationIgnored var agentWorks = false { didSet { qualityMayHaveChanged() } }
+    /// The scene is about to play: the quality for playing goes out first.
+    @ObservationIgnored private var isStarting = false
+    /// The last quality the desktop took for the current stream.
     @ObservationIgnored private var sentQuality: RemotePreviewQuality?
-    @ObservationIgnored private var isSendingQuality = false
-    @ObservationIgnored private var qualityChangedWhileSending = false
+    /// The quality's request while it is out: one at a time.
+    @ObservationIgnored private var qualityTask: Task<Void, Never>?
 
     init(
         projectId: String, source: any PreviewSource, iceServers: [RemoteIceServer] = PreviewIceServers.standard,
-        quality: RemotePreviewQuality = .full,
+        settings: PreviewSettings = PreviewSettings(),
         retryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(10)],
         clock: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         makeConnectionId: @escaping @MainActor () -> String = { UUID().uuidString.lowercased() }
@@ -102,7 +110,9 @@ final class PreviewModel {
         self.projectId = projectId
         self.source = source
         self.iceServers = iceServers
-        self.requestedQuality = quality
+        self.settings = settings
+        dataUse = settings.dataUse
+        isMuted = settings.isMuted
         self.retryDelays = retryDelays
         self.clock = clock
         self.makeConnectionId = makeConnectionId
@@ -233,35 +243,47 @@ final class PreviewModel {
 
     // MARK: Quality
 
-    /// Asks the desktop for the stream quality the screen needs: `background` while the stream is only the agent
-    /// screen's blurred backdrop and the swipe's shared picture, `full` while the preview shows it. Remembered
-    /// while there is no stream yet, and sent again after every new offer.
-    func setQuality(_ mode: RemotePreviewQuality) async {
-        requestedQuality = mode
-        await sendQualityIfNeeded()
+    /// The stream quality to ask the desktop for now.
+    var requestedQuality: RemotePreviewQuality {
+        dataUse.quality(isMetered: isMetered, agentWorks: agentWorks, isPlaying: isPlaying || isStarting)
     }
 
+    func setDataUse(_ use: PreviewDataUse) {
+        dataUse = use
+        settings.dataUse = use
+        qualityMayHaveChanged()
+    }
+
+    /// The desktop has a stream at another quality than ``requestedQuality``.
+    private var needsQuality: Bool { isRunning && offerAccepted && sentQuality != requestedQuality }
+
+    private func qualityMayHaveChanged() {
+        guard needsQuality else { return }
+        Task { await sendQualityIfNeeded() }
+    }
+
+    /// Asks the desktop for ``requestedQuality`` unless it has it, and returns once it has. A request already out may
+    /// be for another quality, so its answer comes first.
     private func sendQualityIfNeeded() async {
-        guard isRunning, offerAccepted else { return }
-        if isSendingQuality {
-            qualityChangedWhileSending = true
-            return
-        }
-        isSendingQuality = true
-        defer { isSendingQuality = false }
-        repeat {
-            qualityChangedWhileSending = false
-            let mode = requestedQuality
-            let connection = connectionId
-            guard sentQuality != mode else { continue }
-            do {
-                try await source.setQuality(projectId: projectId, mode: mode)
-                if connectionId == connection { sentQuality = mode }
-            } catch {
+        while qualityTask != nil || needsQuality, !Task.isCancelled {
+            let task = qualityTask ?? Task {
+                let mode = requestedQuality, connection = connectionId
                 // An older desktop without the method keeps the stream it has; do not ask again for this mode.
-                if connectionId == connection { sentQuality = mode }
+                try? await source.setQuality(projectId: projectId, mode: mode)
+                if connectionId == connection, !Task.isCancelled { sentQuality = mode }
+                qualityTask = nil
             }
-        } while qualityChangedWhileSending && offerAccepted && sentQuality != requestedQuality
+            qualityTask = task
+            await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        }
+    }
+
+    // MARK: Sound
+
+    func setMuted(_ isMuted: Bool) {
+        self.isMuted = isMuted
+        settings.isMuted = isMuted
+        peer?.setMuted(isMuted)
     }
 
     // MARK: Actions
@@ -279,10 +301,17 @@ final class PreviewModel {
     }
 
     func togglePlay() async {
-        await act { [projectId, isPlaying] source in
-            if isPlaying { return try await source.pause(projectId: projectId) }
-            return try await source.play(projectId: projectId)
+        guard !isPlaying else {
+            await act { [projectId] in try await $0.pause(projectId: projectId) }
+            return
         }
+        // The desktop runs requests side by side and sends no sound at the lower quality: raising it first keeps the
+        // start of the scene's sound.
+        isStarting = true
+        await sendQualityIfNeeded()
+        await act { [projectId] in try await $0.play(projectId: projectId) }
+        isStarting = false
+        qualityMayHaveChanged()
     }
 
     func step(by frames: Int) async {
@@ -434,6 +463,7 @@ final class PreviewModel {
         }
         playback = state
         playbackReceivedAt = clock()
+        qualityMayHaveChanged()
     }
 
     private func handle(_ signal: RemotePreviewSignal) async {
@@ -516,6 +546,7 @@ final class PreviewModel {
         }
         let peer = source.makePeer(projectId: projectId, iceServers: servers, relayOnly: relayOnly)
         self.peer = peer
+        peer.setMuted(isMuted)
         picture = peer.picture
         let events = peer.events
         peerTask = Task { [weak self] in

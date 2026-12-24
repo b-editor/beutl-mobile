@@ -143,6 +143,20 @@ struct WebRTCPreviewPeerTests {
         await phone.stop()
     }
 
+    @Test func mutingTurnsOffTheStreamsAudioTrack() throws {
+        let peer = WebRTCPreviewPeer(iceServers: [])
+        defer { peer.close() }
+        let sound = try #require(peer.sound)
+        #expect(sound.kind == kRTCMediaStreamTrackKindAudio)
+        #expect(sound.isEnabled)
+
+        peer.setMuted(true)
+        #expect(!sound.isEnabled)
+
+        peer.setMuted(false)
+        #expect(sound.isEnabled)
+    }
+
     /// Connects the phone's peer to a desktop's. A network filter on the machine can hold up everything that two peers
     /// send each other, which says nothing about the app, so peers that do not connect are replaced a few times.
     private func connectPeers(of phone: FakePhone) async throws -> (phone: any PreviewPeer, desktop: DesktopPeer) {

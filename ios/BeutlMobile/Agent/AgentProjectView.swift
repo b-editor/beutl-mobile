@@ -18,10 +18,6 @@ enum AgentProjectLayout {
     static func isSplit(width: CGFloat) -> Bool {
         width >= minSplitWidth
     }
-
-    /// The stream's quality. The picture is always shown sharp, on the stage or in the preview pane, so it is `full`
-    /// while the project is open; `background` is for a picture only shown blurred.
-    static let previewQuality: RemotePreviewQuality = .full
 }
 
 /// A project's screen: the project's live picture on a stage, with the agent's conversation under it.
@@ -43,6 +39,7 @@ struct AgentProjectView: View {
     @State private var model: AgentProjectModel
     /// The preview's model; it runs while the project is open in the foreground.
     @State private var preview: PreviewModel
+    @State private var network = NetworkCost()
     @State private var exportModel: AgentExportModel
     @State private var annotation = PreviewFrameAnnotation()
     /// The size the user chose for the stage; the keyboard folds it for as long as it is up.
@@ -71,8 +68,7 @@ struct AgentProjectView: View {
         self.project = project
         self.isReadOnly = isReadOnly
         _model = State(initialValue: AgentProjectModel(projectId: project.id, source: source, threadId: threadId))
-        _preview = State(initialValue: PreviewModel(
-            projectId: project.id, source: previewSource, quality: AgentProjectLayout.previewQuality))
+        _preview = State(initialValue: PreviewModel(projectId: project.id, source: previewSource))
         _exportModel = State(initialValue: AgentExportModel(projectId: project.id, source: source))
         _stageSize = State(initialValue: FakeData.startsWithMiniStage ? .mini : .regular)
         _showsPreview = State(initialValue: opensPreview)
@@ -134,6 +130,9 @@ struct AgentProjectView: View {
                         .disabled(model.loadState != .loaded || model.selection == .newThread || isReadOnly)
                 }
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) {
+                    PreviewMuteButton(model: preview)
+                }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 moreMenu
@@ -146,6 +145,9 @@ struct AgentProjectView: View {
             guard previewRuns else { return }
             await preview.run()
         }
+        .task { await network.follow() }
+        .onChange(of: network.isMetered, initial: true) { preview.isMetered = $1 }
+        .onChange(of: model.agentWorks, initial: true) { preview.agentWorks = $1 }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             withAnimation(reduceMotion ? .easeOut(duration: 0.2) : BeutlTheme.morph) { isKeyboardShown = true }
         }
@@ -503,6 +505,9 @@ private struct ProjectPreviewCover: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Close", systemImage: "chevron.down") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    PreviewMuteButton(model: preview)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Export Video", systemImage: "square.and.arrow.up") {

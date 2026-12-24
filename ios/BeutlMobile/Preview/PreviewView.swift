@@ -390,7 +390,28 @@ struct PreviewTransport: View {
     }
 }
 
-/// The size the desktop renders the scene at.
+/// Turns the preview's sound off and on. ``PreviewDataUse/saving`` leaves the sound out, so there it only shows that.
+struct PreviewMuteButton: View {
+    let model: PreviewModel
+    /// The side of the button's square; nil for the toolbar's own size.
+    var size: CGFloat?
+
+    var body: some View {
+        let isSilent = model.isMuted || model.dataUse == .saving
+        Button {
+            model.setMuted(!model.isMuted)
+        } label: {
+            Image(systemName: isSilent ? "speaker.slash" : "speaker.wave.2")
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: size, height: size)
+                .contentShape(.rect)
+        }
+        .disabled(model.dataUse == .saving)
+        .accessibilityLabel(isSilent ? "Unmute" : "Mute")
+    }
+}
+
+/// The size the desktop renders the scene at, and how much data its stream may use.
 struct PreviewResolutionMenu: View {
     let model: PreviewModel
 
@@ -407,6 +428,14 @@ struct PreviewResolutionMenu: View {
                             Text(Self.name(choice.resolution))
                             Text(verbatim: "\(choice.width) × \(choice.height)")
                         }
+                    }
+                }
+            }
+            Section("Data Use") {
+                ForEach(PreviewDataUse.allCases, id: \.self) { use in
+                    Toggle(isOn: Binding(get: { model.dataUse == use }, set: { _ in model.setDataUse(use) })) {
+                        Text(Self.name(use))
+                        Text(Self.detail(use))
                     }
                 }
             }
@@ -432,6 +461,22 @@ struct PreviewResolutionMenu: View {
         case .full: String(localized: "Full")
         case .half: String(localized: "Half")
         case .quarter: String(localized: "Quarter")
+        }
+    }
+
+    static func name(_ use: PreviewDataUse) -> String {
+        switch use {
+        case .automatic: String(localized: "Automatic")
+        case .full: String(localized: "Always Full Quality")
+        case .saving: String(localized: "Always Save Data")
+        }
+    }
+
+    static func detail(_ use: PreviewDataUse) -> String {
+        switch use {
+        case .automatic: String(localized: "Less on mobile networks while the agent works")
+        case .full: String(localized: "Up to 60 MB a minute while playing")
+        case .saving: String(localized: "4 frames a second, no sound")
         }
     }
 }
@@ -475,6 +520,7 @@ struct PreviewFullScreenView: View {
         .onChange(of: model.scrubPosition) { _, position in
             if position == nil { scheduleHide() }
         }
+        .onChange(of: model.isMuted) { scheduleHide() }
         // An error shows with the controls.
         .onChange(of: model.actionError) { _, error in
             if error != nil { setControls(true) }
@@ -501,6 +547,11 @@ struct PreviewFullScreenView: View {
                         .glassEffect(.regular, in: Capsule())
                 }
                 Spacer()
+                PreviewMuteButton(model: model, size: 44)
+                    .symbolVariant(.fill)
+                    .font(.system(size: 15, weight: .semibold))
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .buttonStyle(.plain)
                 PreviewResolutionMenu(model: model)
             }
             Spacer()

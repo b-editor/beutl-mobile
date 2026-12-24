@@ -115,6 +115,9 @@ final class AgentProjectModel {
         threads.first { $0.id == id }
     }
 
+    /// Whether an agent works on the project, or waits for an approval in the middle of its work.
+    var agentWorks: Bool { threads.contains { $0.state != .idle } }
+
     // MARK: The preview's composer
 
     /// Where the preview's composer sends: what the agent screen shows.

@@ -55,7 +55,7 @@ actor RemotePreviewSource: PreviewSource {
 
     func setQuality(projectId: String, mode: RemotePreviewQuality) async throws {
         let params = try JSONValue.encode(RemotePreviewQualityParams(projectId: projectId, mode: mode))
-        _ = try await call(RemotePlaybackMethods.setQuality, params: params, retry: false)
+        _ = try await call(RemotePlaybackMethods.setQuality, params: params, retry: true)
     }
 
     func close(projectId: String) async {

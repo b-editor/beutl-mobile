@@ -16,6 +16,7 @@ final class TestPeer: PreviewPeer {
     var picture: PreviewPicture { .none }
     private(set) var answers: [String] = []
     private(set) var candidates: [PreviewCandidate] = []
+    private(set) var isMuted = false
     private(set) var isClosed = false
 
     init(number: Int, iceServers: [RemoteIceServer] = PreviewIceServers.standard, relayOnly: Bool = false) {
@@ -31,6 +32,8 @@ final class TestPeer: PreviewPeer {
     func addCandidate(_ candidate: String, sdpMid: String?) async throws {
         candidates.append(PreviewCandidate(candidate: candidate, sdpMid: sdpMid))
     }
+
+    func setMuted(_ isMuted: Bool) { self.isMuted = isMuted }
 
     func close() {
         isClosed = true
@@ -77,6 +80,8 @@ actor StubPreviewSource: PreviewSource {
     var state: RemotePlaybackState
     /// Thrown by the next `playback/state` calls, in order.
     var stateErrors: [any Error] = []
+    /// Thrown by the next `playback/play` calls, in order.
+    var playErrors: [any Error] = []
     /// Thrown by the next `playback/pause` calls, in order.
     var pauseErrors: [any Error] = []
     /// Thrown by the next `timeline/subscribe` calls, in order.
@@ -115,6 +120,8 @@ actor StubPreviewSource: PreviewSource {
     }
 
     func setStateErrors(_ errors: [any Error]) { stateErrors = errors }
+
+    func setPlayErrors(_ errors: [any Error]) { playErrors = errors }
 
     func setPauseErrors(_ errors: [any Error]) { pauseErrors = errors }
 
@@ -165,6 +172,7 @@ actor StubPreviewSource: PreviewSource {
 
     func play(projectId: String) async throws -> RemotePlaybackState {
         await record(.play, method: RemotePlaybackMethods.play)
+        if !playErrors.isEmpty { throw playErrors.removeFirst() }
         state.isPlaying = true
         return state
     }
@@ -265,14 +273,13 @@ struct PreviewModelTests {
     /// The model's clock, moved by hand.
     final class Clock { var now: TimeInterval = 100 }
     let clock = Clock()
+    let settings = PreviewSettings(defaults: UserDefaults(suiteName: "PreviewModelTests.\(UUID().uuidString)")!)
 
-    private func makeModel(
-        quality: RemotePreviewQuality = .full, retryDelays: [Duration] = [.milliseconds(1)]
-    ) -> PreviewModel {
+    private func makeModel(retryDelays: [Duration] = [.milliseconds(1)]) -> PreviewModel {
         var count = 0
         let clock = clock
         return PreviewModel(
-            projectId: "p", source: source, quality: quality, retryDelays: retryDelays, clock: { clock.now },
+            projectId: "p", source: source, settings: settings, retryDelays: retryDelays, clock: { clock.now },
             makeConnectionId: {
                 count += 1
                 return "c\(count)"
@@ -282,6 +289,16 @@ struct PreviewModelTests {
     private func qualities() async -> [RemotePreviewQuality] {
         await source.calls.compactMap {
             if case .setQuality(let quality) = $0 { quality } else { nil }
+        }
+    }
+
+    /// The play, pause and quality requests, in the order they went out.
+    private func playbackCalls() async -> [StubPreviewSource.Call] {
+        await source.calls.filter {
+            switch $0 {
+            case .play, .pause, .setQuality: true
+            default: false
+            }
         }
     }
 
@@ -496,14 +513,16 @@ struct PreviewModelTests {
         #expect(await source.offers.map(\.connectionId) == ["c1", "c2", "c3"])
     }
 
-    @Test func aNewOfferAsksAgainForTheQualityTheScreenNeeds() async throws {
-        let model = makeModel(quality: .background)
+    @Test func aNewOfferAsksAgainForTheQualityNeededNow() async throws {
+        let model = makeModel()
+        model.isMetered = true
+        model.agentWorks = true
         let task = try await start(model)
         defer { task.cancel() }
         try await waitUntil("background quality") { await self.qualities() == [.background] }
 
-        // The preview was shown while the stream ran.
-        await model.setQuality(.full)
+        // The agent finished while the stream ran.
+        model.agentWorks = false
         try await waitUntil("full quality") { await self.qualities() == [.background, .full] }
 
         // A reconnect is a new desktop-side stream: it is asked again for what is shown now.
@@ -517,26 +536,125 @@ struct PreviewModelTests {
 
     @Test func sendsTheQualityThatWasAskedForWhileTheOfferWasOutAndSkipsRepeats() async throws {
         await source.hold(RemotePlaybackMethods.offer)
-        let model = makeModel(quality: .background)
+        settings.dataUse = .saving
+        let model = makeModel()
         let task = Task { await model.run() }
         defer { task.cancel() }
         try await waitUntil("the offer") { await source.offers.count == 1 }
 
-        // The screen commits to the preview before the desktop takes the offer: only the latest quality goes out.
-        await model.setQuality(.full)
+        // Chosen before the desktop takes the offer: only the latest quality goes out.
+        model.setDataUse(.full)
         await source.release(RemotePlaybackMethods.offer)
         try await waitUntil("full quality") { await self.qualities() == [.full] }
         #expect(await self.qualities() == [.full])
 
-        await model.setQuality(.background)
+        model.setDataUse(.saving)
         try await waitUntil("background quality") { await self.qualities() == [.full, .background] }
-        await model.setQuality(.background)
+        model.isMetered = true
         try await Task.sleep(for: .milliseconds(30))
         #expect(await self.qualities() == [.full, .background])
 
-        await model.setQuality(.full)
+        model.setDataUse(.automatic)
         try await waitUntil("full quality again") { await self.qualities() == [.full, .background, .full] }
         #expect(model.requestedQuality == .full)
+    }
+
+    @Test(arguments: [
+        // On a mobile network a paused picture costs less while the agent changes it.
+        (.automatic, isMetered: true, agentWorks: true, isPlaying: false, .background),
+        (.automatic, isMetered: true, agentWorks: true, isPlaying: true, .full),
+        (.automatic, isMetered: true, agentWorks: false, isPlaying: false, .full),
+        (.automatic, isMetered: false, agentWorks: true, isPlaying: false, .full),
+        (.full, isMetered: true, agentWorks: true, isPlaying: false, .full),
+        (.saving, isMetered: false, agentWorks: false, isPlaying: true, .background),
+    ] as [(PreviewDataUse, isMetered: Bool, agentWorks: Bool, isPlaying: Bool, RemotePreviewQuality)])
+    func picksTheQuality(
+        use: PreviewDataUse, isMetered: Bool, agentWorks: Bool, isPlaying: Bool, expected: RemotePreviewQuality
+    ) {
+        #expect(use.quality(isMetered: isMetered, agentWorks: agentWorks, isPlaying: isPlaying) == expected)
+    }
+
+    @Test func playingRaisesTheQualityBeforeTheSceneStartsAndPausingLowersItAgain() async throws {
+        let model = makeModel()
+        model.isMetered = true
+        model.agentWorks = true
+        let task = try await start(model)
+        defer { task.cancel() }
+        try await waitUntil("background quality") { await self.qualities() == [.background] }
+
+        await model.togglePlay()
+        #expect(await playbackCalls() == [.setQuality(.background), .setQuality(.full), .play])
+
+        await model.togglePlay()
+        try await waitUntil("background quality again") { await self.qualities().count == 3 }
+        #expect(await playbackCalls().suffix(2) == [.pause, .setQuality(.background)])
+
+        // The scene's end pauses it on the desktop.
+        await model.togglePlay()
+        await source.send(.changed(StubPreviewSource.sample(position: 9.9)))
+        try await waitUntil("background quality at the end") { await self.qualities().count == 5 }
+        #expect(await qualities().last == .background)
+    }
+
+    @Test func playingWaitsForALowerQualityStillOnItsWay() async throws {
+        let model = makeModel()
+        model.isMetered = true
+        let task = try await start(model)
+        defer { task.cancel() }
+        try await waitUntil("full quality") { await self.qualities() == [.full] }
+        await source.hold(RemotePlaybackMethods.setQuality)
+        model.agentWorks = true
+        try await waitUntil("the lower quality's request") { await self.qualities() == [.full, .background] }
+
+        // The desktop's last answer was for full quality, which it is about to leave.
+        let playing = Task { await model.togglePlay() }
+        try await Task.sleep(for: .milliseconds(20))
+        await source.release(RemotePlaybackMethods.setQuality)
+        await playing.value
+        #expect(await playbackCalls()
+            == [.setQuality(.full), .setQuality(.background), .setQuality(.full), .play])
+    }
+
+    @Test func aRefusedPlayLowersTheQualityAgain() async throws {
+        await source.setPlayErrors([RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "No.")])
+        let model = makeModel()
+        model.isMetered = true
+        model.agentWorks = true
+        let task = try await start(model)
+        defer { task.cancel() }
+        try await waitUntil("background quality") { await self.qualities() == [.background] }
+
+        await model.togglePlay()
+        #expect(model.actionError == "No.")
+        try await waitUntil("background quality again") { await self.qualities() == [.background, .full, .background] }
+    }
+
+    // MARK: Sound
+
+    @Test func mutesTheStreamAndEveryOneAfterIt() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+        #expect(source.peers.last?.isMuted == false)
+
+        model.setMuted(true)
+        #expect(source.peers.last?.isMuted == true)
+
+        source.peers.last?.emit(.state(.failed))
+        try await waitUntil("a new peer") { source.peers.all.count == 2 }
+        #expect(source.peers.last?.isMuted == true)
+    }
+
+    @Test func theNextProjectKeepsTheSoundAndTheDataUse() {
+        let first = makeModel()
+        #expect(!first.isMuted)
+        #expect(first.dataUse == .automatic)
+        first.setMuted(true)
+        first.setDataUse(.saving)
+
+        let next = makeModel()
+        #expect(next.isMuted)
+        #expect(next.dataUse == .saving)
     }
 
     @Test func showsThePeersFramesAsTheBackdropAndDropsThemWhenStopped() async throws {

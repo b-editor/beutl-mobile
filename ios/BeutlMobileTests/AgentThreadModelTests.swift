@@ -680,6 +680,17 @@ struct AgentProjectModelTests {
         #expect(model.newThread != nil)
     }
 
+    @Test func anAgentWorksWhileOneOfTheThreadsIsNotIdle() async {
+        let busy = AgentProjectModel(projectId: "launch-teaser", source: FakeAgentSource.sample())
+        #expect(!busy.agentWorks)
+        await busy.open()
+        #expect(busy.agentWorks)
+
+        let withoutThreads = AgentProjectModel(projectId: "product-demo", source: FakeAgentSource.sample())
+        await withoutThreads.open()
+        #expect(!withoutThreads.agentWorks)
+    }
+
     @Test func opensOnTheThreadAskedForWhileItIsListed() async {
         let asked = AgentProjectModel(
             projectId: "launch-teaser", source: FakeAgentSource.sample(), threadId: FakeAgentSource.musicThread)
