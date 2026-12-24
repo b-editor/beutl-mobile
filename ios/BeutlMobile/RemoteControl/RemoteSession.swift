@@ -78,6 +78,9 @@ actor RemoteSession {
 
     var isConnected: Bool { link != nil }
 
+    /// Whether the session runs on a direct transport now, not on the relay.
+    var isDirect: Bool { link?.isDirect ?? false }
+
     var unacknowledgedCount: Int { unacked.count }
 
     func supports(_ capability: String) -> Bool { capabilities.contains(capability) }

@@ -93,6 +93,10 @@ result differs from what is committed.
 use `RemoteHostConnection`. Its tests check the crypto against vectors written by the C# implementation; see
 [`scripts/remote-control-vectors`](scripts/remote-control-vectors) to regenerate them.
 
+While a project's preview is connected, the session runs on the stream's DataChannel
+([`PreviewControlChannel`](ios/BeutlMobile/Preview/PreviewControlChannel.swift)) and goes back to the relay when the
+stream ends. Only there does the desktop send files over the relay's 64 MiB, such as a longer exported video.
+
 ## CI and TestFlight
 
 - [`.github/workflows/ios.yml`](.github/workflows/ios.yml) checks the generated protocol types and builds and tests the

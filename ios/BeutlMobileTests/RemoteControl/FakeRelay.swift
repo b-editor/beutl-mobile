@@ -231,3 +231,109 @@ actor FakeDesktop {
         }
     }
 }
+
+/// The desktop's end of the preview's control channel, whose transports a ``FakeHost`` serves. As on the desktop, a frame
+/// goes to the transport the host has on the channel, whatever the frame is, and opens another once that one has closed.
+final class FakeHostChannel: Sendable {
+    private struct State {
+        var transport: Transport?
+        var missing: Int
+    }
+
+    private let host: FakeHost
+    private let state: Mutex<State>
+    private let sendFrame: @Sendable (String) -> Void
+
+    /// - Parameters:
+    ///   - missing: how many of the first frames get lost with an earlier link that the desktop is still closing.
+    ///   - send: puts a frame on the channel to the phone.
+    init(host: FakeHost, missing: Int = 0, send: @escaping @Sendable (String) -> Void) {
+        self.host = host
+        state = Mutex(State(missing: missing))
+        sendFrame = send
+    }
+
+    /// The phone sent a frame.
+    func received(_ frame: String) {
+        let opened = state.withLock { state -> Transport? in
+            if state.missing > 0 {
+                state.missing -= 1
+                return nil
+            }
+            if let transport = state.transport, transport.incoming.push(frame) { return nil }
+            let transport = Transport(sendFrame: sendFrame)
+            transport.incoming.push(frame)
+            state.transport = transport
+            return transport
+        }
+        if let opened { Task { [host] in await host.serve(opened) } }
+    }
+
+    /// The channel closed.
+    func closed() {
+        state.withLock { $0.transport }?.incoming.finish()
+    }
+
+    private final class Transport: RemoteTransport {
+        let isDirect = true
+        let incoming = AsyncQueue<String>()
+        private let sendFrame: @Sendable (String) -> Void
+
+        init(sendFrame: @escaping @Sendable (String) -> Void) {
+            self.sendFrame = sendFrame
+        }
+
+        func send(_ frame: String) async throws {
+            guard !incoming.isFinished else { throw RemoteTransportClosedError() }
+            sendFrame(frame)
+        }
+
+        func receive() async throws -> String? {
+            await incoming.next()
+        }
+
+        func close() async {
+            incoming.finish()
+        }
+    }
+}
+
+/// A phone connected to a ``FakeHost`` over a ``FakeRelay``, for tests of what runs on the connection.
+struct FakePhone: Sendable {
+    let host: FakeHost
+    let relay: RemoteRelayClient
+    let connection: RemoteHostConnection
+
+    static func connect(capabilities: [String]) async throws -> FakePhone {
+        let relay = FakeRelay(), host = FakeHost(), identity = RemoteIdentity.generate()
+        await host.set(capabilities: capabilities)
+        let relayClient = RemoteRelayClient(
+            key: identity.publicKey,
+            configuration: .bearer(
+                baseURL: URL(string: "https://beutl.test")!, deviceName: "iPhone", appVersion: "0.1.0",
+                accessToken: { "t" }),
+            socketFactory: relay.factory)
+        await relayClient.setActive(true)
+        var options = RemoteClientOptions(
+            info: RemotePeerInfo(name: "Beutl for iOS", version: "0.1.0"), capabilities: capabilities)
+        options.handshakeTimeout = .seconds(300)
+        let connection = RemoteHostConnection(
+            relay: relayClient, identity: identity, hostFingerprint: await host.publicKey.fingerprint, options: options,
+            directTimeout: .seconds(300))
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        await connection.start()
+        let phone = FakePhone(host: host, relay: relayClient, connection: connection)
+        try await eventually("connected") { phone.session != nil }
+        return phone
+    }
+
+    /// The session the connection is on now, if it is on one.
+    var session: RemoteSessionInfo? {
+        if case .connected(let info) = connection.state { info } else { nil }
+    }
+
+    func stop() async {
+        await connection.stop()
+        await relay.setActive(false)
+    }
+}

@@ -38,6 +38,15 @@ struct RemoteControlClientTests {
         await client.relay.setActive(false)
     }
 
+    /// Picks a desktop once the relay lists it. Before, the phone takes the desktop for offline and fails what it is asked
+    /// for at once, so a test that asks right after the pick would depend on how fast the relay connected.
+    private func connect(_ client: RemoteControlClient, to fingerprint: String) async throws {
+        try await eventually("the desktop online") {
+            await MainActor.run { client.onlinePeers.contains { $0.fingerprint == fingerprint } }
+        }
+        client.connect(toHost: fingerprint)
+    }
+
     // MARK: Status
 
     @Test func listsTheOnlineDesktopsAndThisPhonesFingerprint() async throws {
@@ -52,7 +61,7 @@ struct RemoteControlClientTests {
         #expect(peer.name == "Studio Mac")
         #expect(peer.fingerprint == (await host.publicKey.fingerprint))
         await stop(client)
-        #expect(client.onlinePeers.isEmpty)
+        try await eventually("no desktop online") { await MainActor.run { client.onlinePeers.isEmpty } }
     }
 
     @Test func showsApprovalUntilTheDesktopAllowsThePhone() async throws {
@@ -176,7 +185,7 @@ struct RemoteControlClientTests {
         }
         // The source exists before the pick, as the screen asks for it first.
         let source = client.projectSource(forHost: fingerprint)
-        client.connect(toHost: fingerprint)
+        try await connect(client, to: fingerprint)
         #expect(try await source.listProjects().map(\.id) == ["a", "b"])
 
         let thumbnail = try await source.thumbnail(id: "a", maxSize: 240, version: "v1")
@@ -197,7 +206,7 @@ struct RemoteControlClientTests {
         let fingerprint = await host.publicKey.fingerprint
         let responder = Responder(host: host) { _, _ in Self.list(["a"]) }
         let source = client.projectSource(forHost: fingerprint)
-        client.connect(toHost: fingerprint)
+        try await connect(client, to: fingerprint)
         let listing = Task { try await source.listProjects() }
         try await eventually("approval pending") {
             await MainActor.run { client.controlState(forHost: fingerprint) == .approvalPending }
@@ -216,7 +225,7 @@ struct RemoteControlClientTests {
         let fingerprint = await host.publicKey.fingerprint
         let responder = Responder(host: host) { _, _ in Self.list(["a"]) }
         let source = client.projectSource(forHost: fingerprint)
-        client.connect(toHost: fingerprint)
+        try await connect(client, to: fingerprint)
         let changes = AsyncQueue<RemoteProjectsChanged>()
         let stream = await source.changes()
         let reader = Task { for await change in stream { changes.push(change) } }
@@ -242,7 +251,7 @@ struct RemoteControlClientTests {
             return lists.increment() == 1 ? Self.list(["a", "b"]) : Self.list(["c", "a"])
         }
         let source = client.projectSource(forHost: fingerprint)
-        client.connect(toHost: fingerprint)
+        try await connect(client, to: fingerprint)
         let changes = AsyncQueue<RemoteProjectsChanged>()
         let stream = await source.changes()
         let reader = Task { for await change in stream { changes.push(change) } }
@@ -268,7 +277,7 @@ struct RemoteControlClientTests {
         _ = try await FakeDesktop.connect(to: relay, host: host)
         let fingerprint = await host.publicKey.fingerprint
         let source = client.projectSource(forHost: fingerprint)
-        client.connect(toHost: fingerprint)
+        try await connect(client, to: fingerprint)
 
         let first = Task { try await source.listProjects() }
         let request = try await next(host.received)
@@ -293,7 +302,7 @@ struct RemoteControlClientTests {
         _ = try await FakeDesktop.connect(to: relay, host: host)
         let fingerprint = await host.publicKey.fingerprint
         let source = client.projectSource(forHost: fingerprint)
-        client.connect(toHost: fingerprint)
+        try await connect(client, to: fingerprint)
         await #expect(throws: RemoteProjectsUnsupportedError.self) { try await source.listProjects() }
         await stop(client)
     }
@@ -306,7 +315,7 @@ struct RemoteControlClientTests {
         _ = try await FakeDesktop.connect(to: relay, host: host)
         let fingerprint = await host.publicKey.fingerprint
         let source = client.agentSource(forHost: fingerprint)
-        client.connect(toHost: fingerprint)
+        try await connect(client, to: fingerprint)
         try await eventually("connected") {
             await MainActor.run { client.controlState(forHost: fingerprint) == .connected }
         }
@@ -329,7 +338,7 @@ struct RemoteControlClientTests {
         _ = try await FakeDesktop.connect(to: relay, host: host)
         let fingerprint = await host.publicKey.fingerprint
         let source = client.agentSource(forHost: fingerprint)
-        client.connect(toHost: fingerprint)
+        try await connect(client, to: fingerprint)
         try await eventually("connected") {
             await MainActor.run { client.controlState(forHost: fingerprint) == .connected }
         }
@@ -359,7 +368,7 @@ struct RemoteControlClientTests {
         _ = try await FakeDesktop.connect(to: relay, host: host)
         let fingerprint = await host.publicKey.fingerprint
         let source = client.projectSource(forHost: fingerprint)
-        client.connect(toHost: fingerprint)
+        try await connect(client, to: fingerprint)
         let changes = AsyncQueue<RemoteProjectsChanged>()
         let stream = await source.changes()
         let reader = Task { for await change in stream { changes.push(change) } }
@@ -405,7 +414,7 @@ struct RemoteControlClientTests {
             }
         }
         let source = client.agentSource(forHost: fingerprint)
-        client.connect(toHost: fingerprint)
+        try await connect(client, to: fingerprint)
 
         #expect(try await source.providers().defaultProviderId == "claude")
         #expect(try await source.createThread(
@@ -443,7 +452,7 @@ struct RemoteControlClientTests {
         _ = try await FakeDesktop.connect(to: relay, host: host)
         let fingerprint = await host.publicKey.fingerprint
         let source = client.agentSource(forHost: fingerprint)
-        client.connect(toHost: fingerprint)
+        try await connect(client, to: fingerprint)
         await #expect(throws: RemoteThreadActionsUnsupportedError.self) {
             _ = try await source.send(projectId: "p", threadId: "th", text: "Hi", frame: nil)
         }
@@ -457,7 +466,7 @@ struct RemoteControlClientTests {
         _ = try await FakeDesktop.connect(to: relay, host: host)
         let fingerprint = await host.publicKey.fingerprint
         let responder = Responder(host: host) { _, _ in Self.list(["a", "b"]) }
-        client.connect(toHost: fingerprint)
+        try await connect(client, to: fingerprint)
         let model = ProjectListModel(source: client.projectSource(forHost: fingerprint))
         let run = Task { await model.run() }
         try await eventually("loaded") { await MainActor.run { model.loadState == .loaded } }

@@ -1,7 +1,8 @@
 import Foundation
 
 /// A ``PreviewSource`` on one desktop's ``RemoteHostConnection``: the signaling travels on the phone's remote control
-/// session, and the stream itself on a ``WebRTCPreviewPeer``.
+/// session, and the stream itself on a ``WebRTCPreviewPeer``. While the stream is connected, the session moves to its
+/// control channel.
 actor RemotePreviewSource: PreviewSource {
     typealias TurnIceServersProvider = @Sendable () async throws -> [RemoteIceServer]
 
@@ -129,7 +130,10 @@ actor RemotePreviewSource: PreviewSource {
     }
 
     @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer], relayOnly: Bool) -> any PreviewPeer {
-        WebRTCPreviewPeer(iceServers: iceServers, relayOnly: relayOnly)
+        let connection = connection
+        return WebRTCPreviewPeer(iceServers: iceServers, relayOnly: relayOnly) { transport in
+            Task { await connection.move(to: transport) }
+        }
     }
 
     private func playback(_ method: String, _ params: some Encodable & Sendable, retry: Bool = false) async throws

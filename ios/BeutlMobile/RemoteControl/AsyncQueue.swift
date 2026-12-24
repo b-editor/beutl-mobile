@@ -118,10 +118,13 @@ final class Broadcast<Element: Sendable>: Sendable {
     }
 
     func yield(_ element: Element) {
-        state.withLock { state in
+        // Outside the lock: waking a subscriber takes its task's lock, which cancelling that task holds while the
+        // subscription ends, and that takes this lock.
+        let subscribers = state.withLock { state in
             state.latest = element
-            for continuation in state.subscribers.values { continuation.yield(element) }
+            return Array(state.subscribers.values)
         }
+        for continuation in subscribers { continuation.yield(element) }
     }
 
     func finish() {

@@ -66,10 +66,12 @@ final class DeadlineController: Sendable {
 let pollBudget = 1000
 
 /// Polls until the condition holds, for state that changes on other tasks.
-func eventually(_ what: String = "condition", _ condition: @Sendable () async -> Bool) async throws {
+func eventually(
+    _ what: String = "condition", polls budget: Int = pollBudget, _ condition: @Sendable () async -> Bool
+) async throws {
     var polls = 0
     while !(await condition()) {
-        guard polls < pollBudget else { throw TimedOut(description: "Timed out waiting for \(what).") }
+        guard polls < budget else { throw TimedOut(description: "Timed out waiting for \(what).") }
         polls += 1
         try await Task.sleep(for: .milliseconds(5))
     }
@@ -100,6 +102,8 @@ actor FakeHost {
 
     let received = AsyncQueue<JSONValue>()
     private(set) var opens: [RemoteOpenMessage] = []
+    /// Whether the session runs on a direct transport, which decides how the desktop sends a file.
+    var isDirect: Bool { link?.isDirect ?? false }
     private(set) var handshakes = 0
     /// The last `ack` message the client sent.
     private(set) var lastAck = 0
@@ -145,9 +149,39 @@ actor FakeHost {
         }
         try? await transport.send(RemoteWire.encodeText(RemoteFrame.welcome(welcome)))
         let link = RemoteLink(transport: transport, cipher: cipher)
-        if let previous = self.link { await previous.dispose() }
+        Task { await self.accept(link, over: transport) }
+    }
+
+    /// Moves the session to a link once its client opens it, as the desktop does: until then the session goes on over
+    /// the earlier link.
+    private func accept(_ link: RemoteLink, over transport: any RemoteTransport) async {
+        guard case .open(let open)? = try? await link.receive() else {
+            await link.dispose()
+            return
+        }
+        // Closed before the answer goes out, so that the client's next hello on the same channel cannot come first. The
+        // desktop closes it right after.
+        let previous = self.link
+        self.link = nil
+        await previous?.dispose()
         self.link = link
         self.transport = transport
+        opens.append(open)
+        if let resume = open.resume, resume.session == sessionId, !forgetsSessions {
+            dropAcknowledged(resume.received)
+            link.post(.opened(RemoteOpenedMessage(session: sessionId, resumed: true, received: receivedSeq)))
+            for var message in unacked {
+                message.ack = receivedSeq
+                link.post(.message(message))
+            }
+        } else {
+            sessionCount += 1
+            sessionId = "session-\(sessionCount)"
+            receivedSeq = 0
+            sent = 0
+            unacked = []
+            link.post(.opened(RemoteOpenedMessage(session: sessionId, resumed: false, received: 0)))
+        }
         Task { await self.pump(link) }
     }
 
@@ -205,23 +239,6 @@ actor FakeHost {
         while let message = try? await link.receive() {
             guard self.link === link else { return }
             switch message {
-            case .open(let open):
-                opens.append(open)
-                if let resume = open.resume, resume.session == sessionId, !forgetsSessions {
-                    dropAcknowledged(resume.received)
-                    link.post(.opened(RemoteOpenedMessage(session: sessionId, resumed: true, received: receivedSeq)))
-                    for var message in unacked {
-                        message.ack = receivedSeq
-                        link.post(.message(message))
-                    }
-                } else {
-                    sessionCount += 1
-                    sessionId = "session-\(sessionCount)"
-                    receivedSeq = 0
-                    sent = 0
-                    unacked = []
-                    link.post(.opened(RemoteOpenedMessage(session: sessionId, resumed: false, received: 0)))
-                }
             case .message(let data):
                 dropAcknowledged(data.ack)
                 guard data.seq == receivedSeq + 1 else { continue }

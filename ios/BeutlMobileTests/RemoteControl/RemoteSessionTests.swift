@@ -132,6 +132,20 @@ struct RemoteSessionTests {
         #expect(await session.waitForEnd() == .disconnected)
     }
 
+    @Test func aChannelsLeftoverFramesDoNotStopTheHandshake() async throws {
+        let client = await makeClient()
+        let session = try await connect(client).session
+        // A DataChannel used before still delivers what was on its way on the earlier link.
+        let (phone, desktop) = RemoteMemoryTransport.pair(isDirect: true)
+        try await desktop.send(#"{"type":"sealed","counter":9,"data":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#)
+        let host = host
+        Task { await host.serve(desktop) }
+        let connection = try await client.connect(over: phone)
+        #expect(connection.resumed)
+        #expect(connection.session === session)
+        #expect(await session.isDirect)
+    }
+
     @Test func theHostClosingTheSessionFailsRequests() async throws {
         let session = try await connect(await makeClient()).session
         let pending = Task { try await session.request("projects/list") }

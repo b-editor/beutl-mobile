@@ -43,13 +43,22 @@ actor RemoteClient {
     }
 
     /// Takes ownership of the transport. Throws `RemoteRejectedError` when the host refuses this device.
-    func connect(over transport: any RemoteTransport) async throws -> RemoteConnection {
+    ///
+    /// A current session goes on over its old link until the host has answered on the new transport, so trying one the
+    /// host does not answer on costs the session nothing. `timeout`, for each of the two round trips, replaces the
+    /// options' `handshakeTimeout`.
+    func connect(over transport: any RemoteTransport, timeout: Duration? = nil) async throws -> RemoteConnection {
         guard !connecting else {
             await transport.close()
             throw RemoteProtocolError("A connection attempt is already running.")
         }
         connecting = true
         defer { connecting = false }
+        let timeout = timeout ?? options.handshakeTimeout
+
+        let link = try await Self.withTimeout(timeout, onTimeout: { await transport.close() }) {
+            try await self.greet(over: transport)
+        }
 
         var previous: RemoteSession?
         if let current = session, await !current.isClosed { previous = current }
@@ -59,8 +68,8 @@ actor RemoteClient {
         var position: RemoteResume?
         if let previous { position = RemoteResume(session: previous.id, received: await previous.received) }
         let resume = position
-        let (link, opened) = try await Self.withTimeout(options.handshakeTimeout, onTimeout: { await transport.close() }) {
-            try await self.handshake(over: transport, resume: resume)
+        let opened = try await Self.withTimeout(timeout, onTimeout: { await link.dispose() }) {
+            try await self.open(link, resume: resume)
         }
 
         if opened.resumed {
@@ -101,31 +110,42 @@ actor RemoteClient {
         await session?.close(reason: reason)
     }
 
-    private nonisolated func handshake(
-        over transport: any RemoteTransport, resume: RemoteResume?
-    ) async throws -> (RemoteLink, RemoteOpenedMessage) {
-        var link: RemoteLink?
+    /// Runs the key exchange on a new transport, which is closed when that fails.
+    private nonisolated func greet(over transport: any RemoteTransport) async throws -> RemoteLink {
         do {
             let (hello, state) = RemoteHandshake.createHello(identity: identity, host: host)
             try await transport.send(RemoteWire.encodeText(RemoteFrame.hello(hello)))
-            guard let text = try await transport.receive() else {
-                throw RemoteProtocolError("The transport closed during the handshake.")
+            while let text = try await transport.receive() {
+                switch try RemoteWire.decodeFrame(text) {
+                case .welcome(let welcome):
+                    return RemoteLink(
+                        transport: transport, cipher: try RemoteHandshake.completeClient(state, welcome: welcome))
+                case .reject(let reject):
+                    throw RemoteRejectedError(reason: reject.reason)
+                case .sealed:
+                    // A DataChannel that carried an earlier link still delivers what was on its way on that link.
+                    continue
+                default:
+                    throw RemoteProtocolError("Expected a welcome or a reject.")
+                }
             }
-            let cipher: RemoteCipher
-            switch try RemoteWire.decodeFrame(text) {
-            case .welcome(let welcome): cipher = try RemoteHandshake.completeClient(state, welcome: welcome)
-            case .reject(let reject): throw RemoteRejectedError(reason: reject.reason)
-            default: throw RemoteProtocolError("Expected a welcome or a reject.")
-            }
-            let opened = RemoteLink(transport: transport, cipher: cipher)
-            link = opened
-            opened.post(.open(RemoteOpenMessage(resume: resume)))
-            guard case .opened(let message) = try await opened.receive() else {
+            throw RemoteProtocolError("The transport closed during the handshake.")
+        } catch {
+            await transport.close()
+            throw error
+        }
+    }
+
+    /// Starts or resumes a session on a link, which is closed when that fails.
+    private nonisolated func open(_ link: RemoteLink, resume: RemoteResume?) async throws -> RemoteOpenedMessage {
+        do {
+            link.post(.open(RemoteOpenMessage(resume: resume)))
+            guard case .opened(let message) = try await link.receive() else {
                 throw RemoteProtocolError("Expected opened.")
             }
-            return (opened, message)
+            return message
         } catch {
-            if let link { await link.dispose() } else { await transport.close() }
+            await link.dispose()
             throw error
         }
     }

@@ -1,9 +1,12 @@
 import Foundation
 import Synchronization
 
-/// Carries frames between two devices: a Beutl Web relay connection now, a WebRTC DataChannel later. Each frame is
+/// Carries frames between two devices: a Beutl Web relay connection or the preview's WebRTC DataChannel. Each frame is
 /// one JSON object as text. A transport delivers frames in order or ends; it never reorders or silently drops one.
 protocol RemoteTransport: AnyObject, Sendable {
+    /// True for a direct transport such as a WebRTC DataChannel, false for the Beutl Web relay.
+    var isDirect: Bool { get }
+
     func send(_ frame: String) async throws
 
     /// Returns nil once the transport has closed, or when the calling task is cancelled.
@@ -11,6 +14,10 @@ protocol RemoteTransport: AnyObject, Sendable {
 
     /// Ends the transport. `receive()` returns nil afterwards, here and, where the medium allows, on the peer.
     func close() async
+}
+
+extension RemoteTransport {
+    var isDirect: Bool { false }
 }
 
 /// A transport after the handshake: session messages go in, sealed frames come out. One writer task seals and sends
@@ -40,6 +47,8 @@ final class RemoteLink: Sendable {
             }
         }
     }
+
+    var isDirect: Bool { transport.isDirect }
 
     func post(_ message: RemoteSessionMessage) {
         outgoing.yield(message)
@@ -79,14 +88,17 @@ final class RemoteLink: Sendable {
 /// Two in-memory transports joined back to back: what one sends, the other receives. For tests, previews and
 /// anything that runs both ends in one process.
 final class RemoteMemoryTransport: RemoteTransport {
+    let isDirect: Bool
     private let incoming = AsyncQueue<String>()
     private let peer = Mutex<RemoteMemoryTransport?>(nil)
 
-    private init() {}
+    private init(isDirect: Bool) {
+        self.isDirect = isDirect
+    }
 
-    static func pair() -> (RemoteMemoryTransport, RemoteMemoryTransport) {
-        let a = RemoteMemoryTransport()
-        let b = RemoteMemoryTransport()
+    static func pair(isDirect: Bool = false) -> (RemoteMemoryTransport, RemoteMemoryTransport) {
+        let a = RemoteMemoryTransport(isDirect: isDirect)
+        let b = RemoteMemoryTransport(isDirect: isDirect)
         a.peer.withLock { $0 = b }
         b.peer.withLock { $0 = a }
         return (a, b)

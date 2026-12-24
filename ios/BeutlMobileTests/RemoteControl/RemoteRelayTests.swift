@@ -174,14 +174,41 @@ struct RemoteHostConnectionTests {
         return RemoteRelayClient(key: identity.publicKey, configuration: configuration, socketFactory: relay.factory, sleep: sleeps.sleep)
     }
 
-    private func makeConnection(_ relayClient: RemoteRelayClient) async -> RemoteHostConnection {
+    private func makeConnection(
+        _ relayClient: RemoteRelayClient, directTimeout: Duration = .seconds(300)
+    ) async -> RemoteHostConnection {
         var options = RemoteClientOptions(info: RemotePeerInfo(name: "Beutl for iOS", version: "0.1.0"), capabilities: ["threads"])
         // No test here is about the handshake timeout, which is wall-clock time: long enough that a stalled runner
         // cannot reach it, so a stuck handshake fails on the suite's time limit instead.
         options.handshakeTimeout = .seconds(300)
         return RemoteHostConnection(
             relay: relayClient, identity: identity, hostFingerprint: await host.publicKey.fingerprint, options: options,
-            approvalRetry: .milliseconds(10), sleep: sleeps.sleep)
+            approvalRetry: .milliseconds(10), directTimeout: directTimeout, sleep: sleeps.sleep)
+    }
+
+    /// The session the connection is on now, if it is on one.
+    private func session(of connection: RemoteHostConnection) -> RemoteSessionInfo? {
+        if case .connected(let info) = connection.state { info } else { nil }
+    }
+
+    /// Offers the connection a direct transport and returns the desktop's end of it.
+    private func offerDirectTransport(to connection: RemoteHostConnection) async -> RemoteMemoryTransport {
+        let (phone, desktop) = RemoteMemoryTransport.pair(isDirect: true)
+        await connection.move(to: phone)
+        return desktop
+    }
+
+    /// The preview's control channel between the connection and the desktop, open but without a path.
+    private func makeControlChannel(for connection: RemoteHostConnection, missing: Int = 0) -> PreviewControlChannel {
+        let phone = PreviewControlChannel(retryDelay: .milliseconds(10)) { transport in
+            Task { await connection.move(to: transport) }
+        }
+        let desktop = FakeHostChannel(host: host, missing: missing) { [weak phone] in phone?.received($0) }
+        phone.opened { frame in
+            desktop.received(frame)
+            return true
+        }
+        return phone
     }
 
     private func isConnected(_ state: RemoteConnectionState) -> Bool {
@@ -323,5 +350,176 @@ struct RemoteHostConnectionTests {
         await connection.start()
         try await eventually("waiting for the relay") { connection.state == .waitingForRelay }
         await connection.stop()
+    }
+
+    // MARK: Direct transports
+
+    @Test func theSessionMovesToADirectTransportAndBackAsOneSession() async throws {
+        let relayClient = makeRelay()
+        await relayClient.setActive(true)
+        let desktop = try await FakeDesktop.connect(to: relay, host: host)
+        let connection = await makeConnection(relayClient)
+        await connection.start()
+        try await eventually("connected") { session(of: connection) != nil }
+        let first = try #require(session(of: connection))
+        #expect(!first.isDirect)
+        let notifications = connection.notifications()
+
+        // Asked over the relay, answered over the direct transport.
+        async let early = connection.request("projects/list")
+        let earlyRequest = try await next(host.received)
+        await host.serve(await offerDirectTransport(to: connection))
+        try await eventually("the direct transport") { session(of: connection)?.isDirect == true }
+        let moved = try #require(session(of: connection))
+        #expect(moved.sessionId == first.sessionId)
+        #expect(!moved.needsResync)
+        try await eventually("the relay connection to close") { await desktop.closes.count == 1 }
+        await host.respond(to: earlyRequest, result: "early")
+        #expect(try await early == "early")
+
+        // Asked over the direct transport, which then ends, answered over the relay.
+        async let late = connection.request("threads/list")
+        let lateRequest = try await next(host.received)
+        await host.drop()
+        try await eventually("the relay") { session(of: connection)?.isDirect == false }
+        let back = try #require(session(of: connection))
+        #expect(back.sessionId == first.sessionId)
+        #expect(!back.needsResync)
+        await host.respond(to: lateRequest, result: "late")
+        #expect(try await late == "late")
+
+        await host.notifyClient("thread/updated")
+        var iterator = notifications.makeAsyncIterator()
+        #expect(await iterator.next()?.method == "thread/updated")
+        #expect(await host.handshakes == 3)
+        await connection.stop()
+        await relayClient.setActive(false)
+    }
+
+    @Test func theSessionStaysOnTheRelayUntilTheDesktopAnswersOnADirectTransport() async throws {
+        let relayClient = makeRelay()
+        await relayClient.setActive(true)
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let connection = await makeConnection(relayClient)
+        await connection.start()
+        try await eventually("connected") { session(of: connection) != nil }
+
+        // The hello waits for its answer: the session is still there for the screens.
+        let direct = await offerDirectTransport(to: connection)
+        let hello = try #require(try await direct.receive())
+        guard case .hello = try RemoteWire.decodeFrame(hello) else {
+            Issue.record("Expected a hello, got \(hello)")
+            return
+        }
+        async let result = connection.request("projects/list")
+        let request = try await next(host.received)
+        await host.respond(to: request, result: "over the relay")
+        #expect(try await result == "over the relay")
+        #expect(session(of: connection)?.isDirect == false)
+
+        // The channel ends without an answer, and the session has never left the relay.
+        await direct.close()
+        async let last = connection.request("projects/list")
+        await host.respond(to: try await next(host.received), result: "still there")
+        #expect(try await last == "still there")
+        #expect(await host.handshakes == 1)
+        await connection.stop()
+        await relayClient.setActive(false)
+    }
+
+    @Test func aChannelWhosePathCameBackIsUsedAgainFromTheRelay() async throws {
+        let relayClient = makeRelay()
+        await relayClient.setActive(true)
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let connection = await makeConnection(relayClient)
+        let moves = Mutex<[Bool]>([])
+        let states = connection.states()
+        let watcher = Task {
+            for await case .connected(let info) in states { moves.withLock { $0.append(info.isDirect) } }
+        }
+        defer { watcher.cancel() }
+        await connection.start()
+        try await eventually("connected") { session(of: connection) != nil }
+        let first = try #require(session(of: connection))
+
+        let channel = makeControlChannel(for: connection)
+        channel.peerChanged(isConnected: true)
+        try await eventually("the direct transport") { moves.withLock { $0 } == [false, true] }
+        // Back before the connection has seen the loss: the desktop does not know that the earlier link has ended, and
+        // would take a hello on the channel for one of that link's frames.
+        for flap in 1...20 {
+            channel.peerChanged(isConnected: false)
+            channel.peerChanged(isConnected: true)
+            try await eventually("the direct transport again") { moves.withLock { $0.count } == 2 + 2 * flap }
+        }
+        #expect(moves.withLock { $0 } == Array(repeating: [false, true], count: 21).flatMap(\.self))
+        #expect(session(of: connection)?.sessionId == first.sessionId)
+        await connection.stop()
+        await relayClient.setActive(false)
+    }
+
+    @Test func triesTheChannelAgainWhenTheDesktopMissedTheHello() async throws {
+        let relayClient = makeRelay()
+        await relayClient.setActive(true)
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let connection = await makeConnection(relayClient, directTimeout: .milliseconds(200))
+        await connection.start()
+        try await eventually("connected") { session(of: connection) != nil }
+        let first = try #require(session(of: connection))
+        let channel = makeControlChannel(for: connection, missing: 1)
+        channel.peerChanged(isConnected: true)
+        try await eventually("the direct transport") { session(of: connection)?.isDirect == true }
+        #expect(session(of: connection)?.sessionId == first.sessionId)
+        await connection.stop()
+        await relayClient.setActive(false)
+    }
+
+    @Test func givesUpADirectTransportThatNothingAnswersOn() async throws {
+        let relayClient = makeRelay()
+        await relayClient.setActive(true)
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let connection = await makeConnection(relayClient, directTimeout: .milliseconds(50))
+        await connection.start()
+        try await eventually("connected") { session(of: connection) != nil }
+        let direct = await offerDirectTransport(to: connection)
+        try await eventually("the transport to close") { direct.isClosed }
+        #expect(session(of: connection)?.isDirect == false)
+        #expect(await host.handshakes == 1)
+        await connection.stop()
+        await relayClient.setActive(false)
+    }
+
+    @Test func aRefusedDirectTransportLeavesTheSessionOnTheRelay() async throws {
+        let relayClient = makeRelay()
+        await relayClient.setActive(true)
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let connection = await makeConnection(relayClient)
+        await connection.start()
+        try await eventually("connected") { session(of: connection) != nil }
+
+        // Another desktop is at the other end: it answers `wrong-host`.
+        let direct = await offerDirectTransport(to: connection)
+        await FakeHost().serve(direct)
+        #expect(try await direct.receive() == nil)
+        async let result = connection.request("projects/list")
+        let request = try await next(host.received)
+        await host.respond(to: request, result: "over the relay")
+        #expect(try await result == "over the relay")
+        #expect(session(of: connection)?.isDirect == false)
+        #expect(await host.handshakes == 1)
+        await connection.stop()
+        await relayClient.setActive(false)
+    }
+
+    @Test func aStoppedConnectionClosesADirectTransport() async throws {
+        let relayClient = makeRelay()
+        let connection = await makeConnection(relayClient)
+        // Offered while there is no session to move, and after the connection stopped.
+        await connection.start()
+        let early = await offerDirectTransport(to: connection)
+        #expect(!early.isClosed)
+        await connection.stop()
+        #expect(early.isClosed)
+        #expect(await offerDirectTransport(to: connection).isClosed)
     }
 }
