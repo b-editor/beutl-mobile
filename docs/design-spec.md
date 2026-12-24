@@ -467,6 +467,7 @@ it the title (Exporting on the desktop…, Saving to this phone…, the file's n
 download didn't finish) and the frame count or the error. Actions: Cancel Export (destructive) while exporting; Share
 (primary) and Save to Photos (secondary, "Saved to Photos" once done) when complete; Try Again on failure. When only
 the download failed, Try Again downloads the finished video again; it exports again when the desktop no longer has it.
+The video on the phone is a temporary copy: the next download or the next launch removes it.
 
 ## 6. Motion and feedback catalogue
 
@@ -530,7 +531,7 @@ Feedback rules:
 | Conversation | `Agent/AgentThreadView.swift`, `Agent/AgentRowViews.swift`, `Agent/AgentComposer.swift`, `Agent/AgentNewThreadView.swift`, `Agent/AgentSurfaceViews.swift` | `AgentThreadModelTests`, `AgentThreadActionTests`, `AgentComposerTests`, `AgentUiSurfaceTests` |
 | Full preview and timeline | `Preview/PreviewView.swift`, `Preview/PreviewTimelineOverview.swift`, `Agent/PreviewAgentComposer.swift` | `PreviewModelTests`, `PreviewComposerTests` |
 | Frame annotation | `Preview/PreviewFrameAnnotation.swift` | `PreviewFrameAnnotationTests` |
-| Export | `Agent/AgentExportModel.swift` | `AgentExportModelTests` |
+| Export | `Agent/AgentExportModel.swift`, `Agent/ExportedVideos.swift` | `AgentExportModelTests`, `ExportedVideosTests` |
 | Offline cache / read-only | `RemoteControl/RemoteCacheStore.swift`, `Projects/RemoteProjectListSource.swift`, `Agent/RemoteAgentSource.swift` | `OfflineCacheTests` |
 
 Screenshots with made-up data: launch with `-BeutlFakeData connected` (or `approval`, `control-off`, `offline`,

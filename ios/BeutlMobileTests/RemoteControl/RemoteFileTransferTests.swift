@@ -128,6 +128,23 @@ struct RemoteFileTransferTests {
         await phone.stop()
     }
 
+    /// Another project may download its video at the same time.
+    @Test func makingRoomForAVideoLeavesADownloadAlone() async throws {
+        let phone = try await FakePhone.connect(capabilities: [RemoteFileMethods.capability])
+        try await moveToDirectTransport(phone)
+        let content = Self.makeFile(2 * FileDesk.chunkSize + 1)
+        let desk = FileDesk(host: phone.host, content: content)
+        let videos = ExportedVideos(directory: URL.temporaryDirectory.appending(path: "exports-\(UUID().uuidString)"))
+        defer { videos.removeAll() }
+        let serving = Task { await desk.run { _ in videos.removeUnused() } }
+        defer { serving.cancel() }
+
+        let video = videos.video(exportId: "e1")
+        _ = try await makeClient(phone).download(offerId: "e1", to: video.url)
+        #expect(try Data(contentsOf: video.url) == content)
+        await phone.stop()
+    }
+
     @Test func aFileRefusedOverTheRelayFollowsOnTheDirectTransport() async throws {
         let phone = try await FakePhone.connect(capabilities: [RemoteFileMethods.capability])
         let content = Self.makeFile(FileDesk.chunkSize + 1)

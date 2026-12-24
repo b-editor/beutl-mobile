@@ -12,7 +12,8 @@ final class AgentExportModel {
         case idle
         case running(RemoteExport)
         case downloading(RemoteExport)
-        case completed(RemoteExport, URL)
+        /// The video is on this phone, and stays there for as long as this phase holds it.
+        case completed(RemoteExport, ExportedVideos.Video)
         /// The desktop finished the export, but the video did not reach this phone.
         case downloadFailed(RemoteExport, String)
         case failed(String)
@@ -20,6 +21,7 @@ final class AgentExportModel {
 
     let projectId: String
     @ObservationIgnored let source: any AgentSource
+    @ObservationIgnored private let videos: ExportedVideos
     /// How often a running export is asked for, in case a notification was lost.
     @ObservationIgnored private let pollInterval: Duration
     private(set) var phase: Phase = .idle
@@ -28,9 +30,13 @@ final class AgentExportModel {
     @ObservationIgnored private var lastScene: String?
     @ObservationIgnored private var currentExportId: String?
 
-    init(projectId: String, source: any AgentSource, pollInterval: Duration = .seconds(2)) {
+    init(
+        projectId: String, source: any AgentSource, videos: ExportedVideos = .shared,
+        pollInterval: Duration = .seconds(2)
+    ) {
         self.projectId = projectId
         self.source = source
+        self.videos = videos
         self.pollInterval = pollInterval
     }
 
@@ -209,21 +215,21 @@ final class AgentExportModel {
             return
         }
         phase = .downloading(export)
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("beutl-exports", isDirectory: true)
-        let destination = directory.appendingPathComponent("\(export.exportId).mp4")
+        let video = videos.video(exportId: export.exportId)
+        videos.removeUnused()
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let url = try await source.downloadExport(offerId: offer, to: destination)
+            try FileManager.default.createDirectory(
+                at: video.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            _ = try await source.downloadExport(offerId: offer, to: video.url)
             guard !Task.isCancelled, self.attempt == attempt else { return }
-            phase = .completed(export, url)
+            phase = .completed(export, video)
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled, self.attempt == attempt else { return }
             // The file is moved into place before downloadFinish; keep a finished local video even when the
             // desktop acknowledgment was lost, without claiming the desktop confirmed it.
-            if FileManager.default.fileExists(atPath: destination.path) {
-                phase = .completed(export, destination)
+            if FileManager.default.fileExists(atPath: video.url.path) {
+                phase = .completed(export, video)
             } else {
                 phase = Self.downloadFailed(export, error)
             }
@@ -384,13 +390,13 @@ struct AgentExportSheet: View {
             case .running:
                 Button("Cancel Export", role: .destructive) { model.cancel() }
                     .buttonStyle(.beutl(.destructive, fills: true))
-            case .completed(_, let url):
-                ShareLink(item: url) {
+            case .completed(_, let video):
+                ShareLink(item: video.url) {
                     Label("Share", systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(.beutl(.primary, fills: true))
                 Button {
-                    saveToPhotos(url)
+                    saveToPhotos(video)
                 } label: {
                     BusyLabel(
                         title: saved ? String(localized: "Saved to Photos") : String(localized: "Save to Photos"),
@@ -406,16 +412,17 @@ struct AgentExportSheet: View {
         .frame(maxWidth: 420)
     }
 
-    private func saveToPhotos(_ url: URL) {
+    private func saveToPhotos(_ video: ExportedVideos.Video) {
         guard !isSaving else { return }
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        guard FileManager.default.fileExists(atPath: video.url.path) else {
             saveMessage = String(localized: "The exported video file is no longer available.")
             return
         }
         isSaving = true
         saveMessage = nil
         Task { @MainActor in
-            defer { isSaving = false }
+            // Holds the video until Photos has it, also when the next export has begun.
+            defer { withExtendedLifetime(video) { isSaving = false } }
             do {
                 let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
                 guard status == .authorized || status == .limited else {
@@ -424,7 +431,7 @@ struct AgentExportSheet: View {
                 }
                 try await PHPhotoLibrary.shared().performChanges { @Sendable in
                     let request = PHAssetCreationRequest.forAsset()
-                    request.addResource(with: .video, fileURL: url, options: nil)
+                    request.addResource(with: .video, fileURL: video.url, options: nil)
                 }
                 saveMessage = String(localized: "Saved to Photos.")
                 saved = true

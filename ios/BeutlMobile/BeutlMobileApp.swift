@@ -6,6 +6,7 @@ struct BeutlMobileApp: App {
     @State private var hosts: HostDirectory
 
     init() {
+        ExportedVideos.shared.removeAll()
         if FakeData.scenario != nil {
             let (account, hosts) = FakeData.make()
             _account = State(initialValue: account)
