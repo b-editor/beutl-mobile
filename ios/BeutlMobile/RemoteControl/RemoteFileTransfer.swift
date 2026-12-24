@@ -12,6 +12,14 @@ enum RemoteFileMethods {
     static let downloadFinish = "files/downloadFinish"
 }
 
+/// The desktop refused a file over the relay, as it does one over 64 MiB, and the session did not move to a direct
+/// transport in time. The preview brings one.
+struct RemoteFileNeedsDirectTransportError: LocalizedError, Equatable, Sendable {
+    var errorDescription: String? {
+        String(localized: "Large videos only download while the preview is connected. Wait until it shows the live picture, then try again.")
+    }
+}
+
 typealias RemoteFileHTTP = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
 
 /// The phone's side of a file transfer to or from one desktop.
@@ -228,14 +236,16 @@ final class RemoteFileTransferClient: Sendable {
 
     /// Begins a download. The desktop refuses a file over the relay's limit while the session is on the relay, as it is
     /// for a moment after the app came back to a finished export: once the preview has taken the session to a direct
-    /// transport, the desktop is asked again.
+    /// transport, the desktop is asked again. Throws ``RemoteFileNeedsDirectTransportError`` when none comes in time.
     private func beginDownload(offerId: String) async throws -> RemoteFileTransfer {
         let params = try JSONValue.encode(RemoteFileDownloadParams(offerId: offerId))
         let result: JSONValue
         do {
             result = try await connection.request(RemoteFileMethods.downloadBegin, params: params, timeout: timeout)
         } catch let refusal as RemoteRPCError where refusal.code == RemoteErrorCodes.invalidParams {
-            guard await connection.waitForDirectTransport(timeout: directTimeout) else { throw refusal }
+            guard await connection.waitForDirectTransport(timeout: directTimeout) else {
+                throw RemoteFileNeedsDirectTransportError()
+            }
             result = try await connection.request(RemoteFileMethods.downloadBegin, params: params, timeout: timeout)
         }
         return try decode(RemoteFileTransfer.self, from: result, method: RemoteFileMethods.downloadBegin)

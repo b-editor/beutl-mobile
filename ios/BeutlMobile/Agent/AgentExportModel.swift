@@ -13,6 +13,8 @@ final class AgentExportModel {
         case running(RemoteExport)
         case downloading(RemoteExport)
         case completed(RemoteExport, URL)
+        /// The desktop finished the export, but the video did not reach this phone.
+        case downloadFailed(RemoteExport, String)
         case failed(String)
     }
 
@@ -31,7 +33,8 @@ final class AgentExportModel {
 
     var export: RemoteExport? {
         switch phase {
-        case .running(let export), .downloading(let export), .completed(let export, _): export
+        case .running(let export), .downloading(let export), .completed(let export, _), .downloadFailed(let export, _):
+            export
         case .idle, .failed: nil
         }
     }
@@ -39,7 +42,7 @@ final class AgentExportModel {
     var isActive: Bool {
         switch phase {
         case .running, .downloading: true
-        case .idle, .completed, .failed: false
+        case .idle, .completed, .downloadFailed, .failed: false
         }
     }
 
@@ -118,14 +121,40 @@ final class AgentExportModel {
         }
     }
 
+    /// Tries again what failed: the download of a finished export, or else the export.
     func retry() {
         guard !isActive else { return }
-        let scene = lastScene
+        if case .downloadFailed(let export, _) = phase {
+            downloadAgain(export)
+        } else {
+            start(scene: lastScene)
+        }
+    }
+
+    /// Downloads a finished export again. The desktop keeps it for a while; once it is gone, the scene is exported
+    /// again.
+    private func downloadAgain(_ export: RemoteExport) {
         task?.cancel()
-        task = nil
         attempt += 1
-        phase = .idle
-        start(scene: scene)
+        let myAttempt = attempt
+        phase = .downloading(export)
+        let source = source
+        task = Task { [weak self] in
+            do {
+                // Asked before the download, which the desktop refuses in the same way for an export that is gone and
+                // for one that needs a direct transport: only the second is worth the wait for one.
+                let current = try await source.exportStatus(exportId: export.exportId)
+                await self?.handle(current, attempt: myAttempt)
+            } catch {
+                guard let self, !Task.isCancelled, self.attempt == myAttempt else { return }
+                if (error as? RemoteRPCError)?.code == RemoteErrorCodes.invalidParams {
+                    self.phase = .idle
+                    self.start(scene: self.lastScene)
+                } else {
+                    self.phase = Self.downloadFailed(export, error)
+                }
+            }
+        }
     }
 
     func reset() {
@@ -183,10 +212,15 @@ final class AgentExportModel {
                 if FileManager.default.fileExists(atPath: destination.path) {
                     phase = .completed(export, destination)
                 } else {
-                    phase = .failed(String(localized: "The exported video could not be downloaded. \(AgentActionError.message(error))"))
+                    phase = Self.downloadFailed(export, error)
                 }
             }
         }
+    }
+
+    private static func downloadFailed(_ export: RemoteExport, _ error: any Error) -> Phase {
+        .downloadFailed(
+            export, String(localized: "The desktop finished the export. \(AgentActionError.message(error))"))
     }
 }
 
@@ -201,22 +235,28 @@ struct AgentExportSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 22) {
-                ring
-                    .padding(.top, 8)
-                VStack(spacing: 6) {
-                    Text(title)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(BeutlTheme.textPrimary)
-                        .multilineTextAlignment(.center)
-                    if let detail {
-                        Text(detail)
-                            .font(.subheadline)
-                            .monospacedDigit()
-                            .foregroundStyle(BeutlTheme.textSecondary)
-                            .multilineTextAlignment(.center)
+                // Scrolls when the text does not fit, as with a large text size.
+                ScrollView {
+                    VStack(spacing: 22) {
+                        ring
+                            .padding(.top, 8)
+                        VStack(spacing: 6) {
+                            Text(title)
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(BeutlTheme.textPrimary)
+                                .multilineTextAlignment(.center)
+                            if let detail {
+                                Text(detail)
+                                    .font(.subheadline)
+                                    .monospacedDigit()
+                                    .foregroundStyle(BeutlTheme.textSecondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                        }
                     }
+                    .frame(maxWidth: .infinity)
                 }
-                Spacer(minLength: 0)
+                .scrollBounceBehavior(.basedOnSize)
                 actions
             }
             .padding(.horizontal, 24)
@@ -257,7 +297,7 @@ struct AgentExportSheet: View {
                         .font(.system(size: 34, weight: .bold))
                         .foregroundStyle(BeutlTheme.online)
                         .transition(.scale.combined(with: .opacity))
-                case .failed:
+                case .downloadFailed, .failed:
                     Image(systemName: "exclamationmark")
                         .font(.system(size: 34, weight: .bold))
                         .foregroundStyle(BeutlTheme.danger)
@@ -278,7 +318,7 @@ struct AgentExportSheet: View {
         if let detail { return detail }
         switch model.phase {
         case .running, .downloading: return model.progress.formatted(.percent.precision(.fractionLength(0)))
-        case .idle, .completed, .failed: return ""
+        case .idle, .completed, .downloadFailed, .failed: return ""
         }
     }
 
@@ -286,14 +326,14 @@ struct AgentExportSheet: View {
         switch model.phase {
         case .running, .downloading: model.progress
         case .completed: 1
-        case .failed, .idle: 0
+        case .downloadFailed, .failed, .idle: 0
         }
     }
 
     private var ringColor: Color {
         switch model.phase {
         case .completed: BeutlTheme.online
-        case .failed: BeutlTheme.danger
+        case .downloadFailed, .failed: BeutlTheme.danger
         default: BeutlTheme.accent
         }
     }
@@ -304,6 +344,7 @@ struct AgentExportSheet: View {
         case .running: String(localized: "Exporting on the desktop…")
         case .downloading: String(localized: "Saving to this phone…")
         case .completed(let export, _): export.fileName ?? String(localized: "Export complete")
+        case .downloadFailed: String(localized: "The download didn’t finish")
         case .failed: String(localized: "The export didn’t finish")
         }
     }
@@ -315,7 +356,7 @@ struct AgentExportSheet: View {
             return String(localized: "\(export.completedFrames) of \(export.totalFrames) frames")
         case .completed:
             return saveMessage ?? String(localized: "Share it, or keep it in Photos.")
-        case .failed(let message):
+        case .downloadFailed(_, let message), .failed(let message):
             return message
         case .idle:
             return nil
@@ -345,7 +386,7 @@ struct AgentExportSheet: View {
                 }
                 .buttonStyle(.beutl(.secondary, fills: true))
                 .disabled(isSaving || saved)
-            case .failed:
+            case .downloadFailed, .failed:
                 Button("Try Again") { model.retry() }
                     .buttonStyle(.beutl(.primary, fills: true))
             }
