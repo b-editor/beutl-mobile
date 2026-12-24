@@ -7,12 +7,9 @@ struct ExportedVideosTests {
     private let folder = URL.temporaryDirectory.appending(path: "exports-\(UUID().uuidString)")
     private static let unfinished = ".other.mp4.1B9C6D.tmp"
 
-    /// Puts the finished videos of two exports and an unfinished download in the folder.
-    private func fill() throws {
+    private func write(_ files: URL...) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for name in ["one.mp4", "two.mp4", Self.unfinished] {
-            try Data("video".utf8).write(to: folder.appending(path: name))
-        }
+        for file in files { try Data("video".utf8).write(to: file) }
     }
 
     private var files: Set<String> {
@@ -22,22 +19,22 @@ struct ExportedVideosTests {
     @Test func removesTheFinishedVideosThatNothingHolds() throws {
         let videos = ExportedVideos(directory: folder)
         defer { videos.removeAll() }
-        try fill()
-        var one: ExportedVideos.Video? = videos.video(exportId: "one")
-        #expect(one?.url.lastPathComponent == "one.mp4")
-        _ = videos.video(exportId: "two")
+        var held: ExportedVideos.Video? = videos.newVideo()
+        let offered = try #require(held?.url), released = videos.newVideo().url
+        try write(offered, released, folder.appending(path: Self.unfinished))
+        #expect(files == [offered.lastPathComponent, released.lastPathComponent, Self.unfinished])
 
         videos.removeUnused()
-        #expect(files == ["one.mp4", Self.unfinished])
-        one = nil
-        #expect(files == ["one.mp4", Self.unfinished])
+        #expect(files == [offered.lastPathComponent, Self.unfinished])
+        held = nil
+        #expect(files == [offered.lastPathComponent, Self.unfinished])
         videos.removeUnused()
         #expect(files == [Self.unfinished])
     }
 
     @Test func theStartOfTheAppRemovesUnfinishedDownloadsToo() throws {
-        try fill()
         let videos = ExportedVideos(directory: folder)
+        try write(videos.newVideo().url, folder.appending(path: Self.unfinished))
         videos.removeAll()
         #expect(files.isEmpty)
         // As at the first launch, when there is no folder.

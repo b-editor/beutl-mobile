@@ -215,7 +215,7 @@ final class AgentExportModel {
             return
         }
         phase = .downloading(export)
-        let video = videos.video(exportId: export.exportId)
+        let video = videos.newVideo()
         videos.removeUnused()
         do {
             try FileManager.default.createDirectory(

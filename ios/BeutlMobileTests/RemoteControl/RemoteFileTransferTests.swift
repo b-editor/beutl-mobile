@@ -139,7 +139,7 @@ struct RemoteFileTransferTests {
         let serving = Task { await desk.run { _ in videos.removeUnused() } }
         defer { serving.cancel() }
 
-        let video = videos.video(exportId: "e1")
+        let video = videos.newVideo()
         _ = try await makeClient(phone).download(offerId: "e1", to: video.url)
         #expect(try Data(contentsOf: video.url) == content)
         await phone.stop()

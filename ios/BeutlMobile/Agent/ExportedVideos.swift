@@ -29,9 +29,10 @@ final class ExportedVideos: Sendable {
         self.directory = directory
     }
 
-    /// Where the video of an export goes. Hold it from the start of the download.
-    func video(exportId: String) -> Video {
-        let video = Video(url: directory.appending(path: "\(exportId).mp4", directoryHint: .notDirectory))
+    /// Where the next video goes. Hold it from the start of the download. The phone chooses the name: an ID from the
+    /// desktop could lead out of the folder.
+    func newVideo() -> Video {
+        let video = Video(url: directory.appending(path: "\(UUID().uuidString).mp4", directoryHint: .notDirectory))
         held.withLock { $0.append(Held(video: video)) }
         return video
     }
