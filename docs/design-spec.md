@@ -401,7 +401,7 @@ Implementation: [`PreviewView`](../ios/BeutlMobile/Preview/PreviewView.swift).
 │ └──────────────────────────┘ │
 │ ━━━━━━━●━━━━━━━━━━━━━━━━━━━━ │
 │ 00:12:12     30 fps 00:44:29 │
-│ [Full ⌃⌄]  ◀▮  (▶)  ▮▶  ⌗ ⤢ │
+│ [Full ⌃⌄] ◀▮  (▶)  ▮▶ (⌗ ⤢) │
 │ ┌ Timeline ────────────────┐ │
 │ └──────────────────────────┘ │
 │ ( +  Ask the agent…   ◆⌄  ↑ )│
@@ -416,10 +416,14 @@ Implementation: [`PreviewView`](../ios/BeutlMobile/Preview/PreviewView.swift).
 - **Scrubber**: the system slider in accent; under it the playhead's timecode, the frame rate and the last frame's
   timecode (caption, monospaced digits), updated up to 30 times a second while playing. VoiceOver: "Playhead" with
   the timecode.
-- **Transport**: the resolution menu (glass capsule: Full / Half / Quarter with pixel sizes, then Data Use) on the
-  leading side; previous frame (46 pt glass), play/pause (62 pt accent circle with a glow) and next frame centred,
-  frame steps repeating while held; Mark Frame and Full Screen (42 pt glass) on the trailing side. Below 360 pt of
-  width the tools take a row of their own above the playback buttons. Space toggles play/pause.
+- **Transport**: the resolution menu on the leading side; previous frame (46 pt glass), play/pause (62 pt accent circle
+  with a glow) and next frame centred, frame steps repeating while held; Mark Frame and Full Screen (40 × 42 pt each)
+  in one glass capsule on the trailing side. A side may take 81 pt, which keeps the playback buttons in the centre on
+  every iPhone held upright. Below 360 pt of width the tools take a row of their own above the playback buttons. Space
+  toggles play/pause.
+- **Resolution menu**: its button (42 pt glass capsule) shows Full, 1/2 or 1/4 on one line, and 1/1 where a language's
+  word for Full does not fit. The menu names them as the desktop's player does, Full / Half (1/2) / Quarter (1/4), with
+  their pixel sizes, then Data Use.
 - **Timeline overview**: fills the height left (`surface`, radius 20, hairline); hidden while shorter than its
   header, ruler and one row. One row per track with elements in the desktop's order and colours; pinch zooms
   between fit and the line's maximum; tapping an element seeks to its start, tapping the ruler or a gap seeks there;

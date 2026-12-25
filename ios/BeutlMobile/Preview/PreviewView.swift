@@ -282,7 +282,7 @@ struct PreviewScrubber: View {
 }
 
 /// Frame step, play and pause in the middle; the resolution on the leading side; marking a frame and full screen on
-/// the trailing side. The playback buttons stay centred whatever the sides hold.
+/// the trailing side. The playback buttons stay in the centre, also with nothing on a side.
 struct PreviewTransport: View {
     let model: PreviewModel
     /// Puts the tools on a row of their own when the pane is too narrow for them beside the playback buttons, as in
@@ -306,7 +306,9 @@ struct PreviewTransport: View {
                     playbackButtons
                 }
             } else {
-                HStack(spacing: 10) {
+                // Each side keeps its half of the room, 81 pt in the narrowest row of 360 pt. A wider one would push the
+                // playback buttons off the centre.
+                HStack(spacing: 8) {
                     leading
                         .frame(maxWidth: .infinity, alignment: .leading)
                     playbackButtons
@@ -319,8 +321,8 @@ struct PreviewTransport: View {
         .disabled(model.playback == nil)
     }
 
-    /// A stack even when it is empty: a frame around no view takes no room, and the playback buttons would move to
-    /// the leading edge.
+    // Both sides are stacks even when they are empty: a frame around no view takes no room, and the playback buttons
+    // would move to that edge.
     private var leading: some View {
         HStack {
             if showsResolution {
@@ -330,27 +332,35 @@ struct PreviewTransport: View {
     }
 
     private var trailing: some View {
-        HStack(spacing: 10) {
-            if let onAnnotate {
-                Button("Mark Frame", systemImage: "viewfinder", action: onAnnotate)
-                    .labelStyle(.iconOnly)
-                    .font(.system(size: 16, weight: .semibold))
-                    .frame(width: 42, height: 42)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .disabled(model.stream != .live || model.liveFrame == nil)
-                    .accessibilityLabel("Mark Frame")
-            }
-            if let onFullScreen {
-                Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", action: onFullScreen)
-                    .labelStyle(.iconOnly)
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 42, height: 42)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .accessibilityLabel("Full Screen")
+        HStack {
+            if onAnnotate != nil || onFullScreen != nil {
+                HStack(spacing: 0) {
+                    if let onAnnotate {
+                        tool("Mark Frame", systemImage: "viewfinder", action: onAnnotate)
+                            .disabled(model.stream != .live || model.liveFrame == nil)
+                    }
+                    if let onFullScreen {
+                        tool("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right", action: onFullScreen)
+                    }
+                }
+                // A tool on its own is a circle.
+                .frame(minWidth: 42)
+                .fixedSize()
+                .glassEffect(.regular.interactive(), in: .capsule)
             }
         }
         .buttonStyle(.plain)
         .foregroundStyle(BeutlTheme.textPrimary)
+    }
+
+    private func tool(_ name: LocalizedStringKey, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(name, systemImage: systemImage)
+                .labelStyle(.iconOnly)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: 40, height: 42)
+                .contentShape(.rect)
+        }
     }
 
     private var playbackButtons: some View {
@@ -442,17 +452,7 @@ struct PreviewResolutionMenu: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
-                Text(Self.name(model.playback?.resolution ?? .full))
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(BeutlTheme.textSecondary)
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(BeutlTheme.textPrimary)
-            .padding(.horizontal, 14)
-            .frame(height: 42)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            PreviewResolutionLabel(resolution: model.playback?.resolution ?? .full)
         }
         .accessibilityLabel("Resolution")
         .accessibilityValue(Self.name(model.playback?.resolution ?? .full))
@@ -461,8 +461,8 @@ struct PreviewResolutionMenu: View {
     static func name(_ resolution: RemotePlaybackResolution) -> String {
         switch resolution {
         case .full: String(localized: "Full")
-        case .half: String(localized: "Half")
-        case .quarter: String(localized: "Quarter")
+        case .half: String(localized: "Half (1/2)")
+        case .quarter: String(localized: "Quarter (1/4)")
         }
     }
 
@@ -480,6 +480,36 @@ struct PreviewResolutionMenu: View {
         case .full: String(localized: "Up to 60 MB a minute while playing")
         case .saving: String(localized: "4 frames a second, no sound")
         }
+    }
+}
+
+/// The resolution menu's button. An iPhone held upright has little room for it beside the playback buttons, so it shows
+/// a fraction, or the word for the full size where that fits: one line in every language and text size.
+struct PreviewResolutionLabel: View {
+    let resolution: RemotePlaybackResolution
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ViewThatFits(in: .horizontal) {
+                switch resolution {
+                case .full:
+                    Text("Full")
+                    Text(verbatim: "1/1")
+                case .half: Text(verbatim: "1/2")
+                case .quarter: Text(verbatim: "1/4")
+                }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(BeutlTheme.textSecondary)
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(BeutlTheme.textPrimary)
+        .padding(.horizontal, 14)
+        .frame(height: 42)
+        .glassEffect(.regular.interactive(), in: .capsule)
     }
 }
 
