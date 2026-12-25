@@ -573,6 +573,122 @@ struct AgentThreadModelTests {
         }
     }
 
+    // MARK: Going back
+
+    @Test(arguments: [
+        (to: "t4", left: ["t2", "t3"]),
+        (to: "t2", left: []),
+        // Older than every turn held.
+        (to: "t1", left: []),
+    ])
+    func goingBackDropsATurnAndEveryLaterOne(to turnId: String, left: [String]) {
+        var transcript = AgentTranscript()
+        let entries = Self.turns(5).filter { $0.turnId != "t1" }.map { RemoteTimelineEntry(event: $0) }
+        transcript.merge(newest: [RemoteThreadHistory(events: entries, start: 4, hasMore: true)], live: [])
+        transcript.rewind(to: turnId)
+        #expect(transcript.turns.map(\.id) == left)
+        // The positions of what is left may have moved.
+        #expect(!transcript.hasHistory)
+        #expect(transcript.hasEarlier == !left.isEmpty)
+    }
+
+    @Test func goingBackShowsAtOnceAndReadsTheTurnsLeftAgain() async {
+        // After each turn its session ends, which the desktop forgets when it goes back.
+        let events = (1...24).flatMap { index in
+            Self.turn("t\(index)", minute: Double(index)).user("q\(index)").message("a\(index)").completed().events
+                + [.sessionStateChanged(AgentSessionStateChanged(
+                    state: "ended", threadId: Self.thread, turnId: "t\(index)", timestamp: "2027-01-01T00:00:00Z"))]
+        }
+        let source = source(events)
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory }
+        defer { task.cancel() }
+        await model.loadEarlier()
+        #expect(model.transcript.turns.map(\.id) == (5...24).map { "t\($0)" })
+
+        // t23 is tried again: the turn in its place follows the turns left, before any history comes in.
+        let again = Self.turn("t25", minute: 30).user("q23").events
+        await source.holdHistory()
+        await source.rewind(to: "t23", projectId: Self.project, threadId: Self.thread)
+        await source.send(again, projectId: Self.project, threadId: Self.thread)
+        await waitUntil { model.transcript.turns.last?.id == "t25" }
+        #expect(model.transcript.turns.map(\.id) == (5...22).map { "t\($0)" } + ["t25"])
+        // The button for earlier activity stays, and does nothing until the positions are known again.
+        #expect(model.hasEarlier)
+        await waitForRequests(source, 3)
+        await model.loadEarlier()
+        #expect(await source.historyRequests.count == 3)
+
+        // It reads back as far as the turns held did, and what is before them follows without a gap or a repeat.
+        await source.releaseHistory()
+        await waitUntil { model.transcript.hasHistory }
+        #expect(model.transcript.turns.contains { $0.id == "t5" })
+        #expect(model.hasEarlier)
+        while model.hasEarlier { await model.loadEarlier() }
+        let kept = events.filter { event in
+            if case .sessionStateChanged = event { false } else { !["t23", "t24"].contains(event.turnId) }
+        }
+        #expect(model.transcript.turns.flatMap(\.events).map(\.event) == kept + again)
+    }
+
+    @Test func goingBackPastTheTurnsHeldLoadsTheOnesBeforeThem() async {
+        let source = source(Self.turns(40))
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory }
+        defer { task.cancel() }
+        #expect(model.transcript.turns.first?.id == "t31")
+
+        await source.holdHistory()
+        await source.rewind(to: "t30", projectId: Self.project, threadId: Self.thread)
+        await waitUntil { model.transcript.turns.isEmpty }
+        // Not an empty conversation: the turns left are on their way.
+        #expect(model.loadState == .loading)
+
+        await source.releaseHistory()
+        await waitUntil { model.transcript.hasHistory }
+        #expect(model.loadState == .loaded)
+        #expect(model.transcript.turns.map(\.id) == (20...29).map { "t\($0)" })
+        #expect(model.hasEarlier)
+        // One page is enough where nothing was held.
+        #expect(await source.historyRequests.count == 2)
+    }
+
+    @Test func goingBackToTheFirstMessageLeavesAnEmptyConversation() async {
+        let source = source(Self.turns(2))
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        let task = await start(model) { model.transcript.hasHistory }
+        defer { task.cancel() }
+
+        // Nothing is left to wait for.
+        await source.holdHistory()
+        await source.rewind(to: "t1", projectId: Self.project, threadId: Self.thread)
+        await waitUntil { model.transcript.turns.isEmpty }
+        #expect(model.loadState == .loaded)
+        #expect(model.timeline.rows.isEmpty)
+        await source.releaseHistory()
+        await waitUntil { model.transcript.hasHistory }
+        #expect(model.loadState == .loaded)
+        #expect(!model.hasEarlier)
+    }
+
+    @Test func aPageOnItsWayDoesNotBringTheTurnsBack() async {
+        let source = source(Self.turns(3))
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)
+        await source.holdHistory()
+        let task = await start(model) { model.transcript.turns.map(\.id) == ["t3"] }
+        defer { task.cancel() }
+        await waitForRequests(source, 1)
+
+        // The desktop had read the first page already when it went back, and it comes in after the next one.
+        await source.answerNewHistoryFirst()
+        await source.rewind(to: "t2", projectId: Self.project, threadId: Self.thread)
+        await waitUntil { model.transcript.hasHistory }
+        #expect(model.transcript.turns.map(\.id) == ["t1"])
+        await source.releaseHistory()
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(model.transcript.turns.map(\.id) == ["t1"])
+    }
+
     // MARK: Row IDs and tool rows
 
     private static func entries(_ turn: FakeTurn, cut: Set<Int> = []) -> [RemoteTimelineEntry] {

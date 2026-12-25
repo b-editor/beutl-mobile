@@ -62,6 +62,37 @@ struct RemoteCacheStoreTests {
         #expect(await reloaded.loadProjects(host: "other") == nil)
     }
 
+    @Test func dropsTheTurnsTheDesktopWentBackOver() async throws {
+        let root = temporaryCacheRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = RemoteCacheStore(root: root)
+        let turns = (1...4).map { index in
+            FakeTurn(threadId: "th", turnId: "t\(index)", at: Date(timeIntervalSince1970: 1_800_000_000))
+                .user("q\(index)").completed()
+        }
+        // The newest page holds t2 and t3, t4 came live, and t1 is on the page before.
+        await store.saveHistory(
+            RemoteThreadHistory(events: entries(turns[1]) + entries(turns[2]), start: 3, hasMore: true),
+            before: nil, host: "host", projectId: "p", threadId: "th")
+        await store.saveHistory(
+            RemoteThreadHistory(events: entries(turns[0]), start: 0, hasMore: false),
+            before: 3, host: "host", projectId: "p", threadId: "th")
+        await store.recordLive(
+            RemoteThreadEvents(threadId: "th", events: entries(turns[3])), host: "host", projectId: "p", threadId: "th")
+
+        await store.rewind(to: "t3", host: "host", projectId: "p", threadId: "th")
+        for store in [store, RemoteCacheStore(root: root)] {
+            let latest = await store.loadHistory(before: nil, host: "host", projectId: "p", threadId: "th")
+            #expect(latest?.events == entries(turns[1]))
+            // Its position may have moved.
+            #expect(await store.loadHistory(before: 3, host: "host", projectId: "p", threadId: "th") == nil)
+        }
+
+        // Further back than the newest page.
+        await store.rewind(to: "t1", host: "host", projectId: "p", threadId: "th")
+        #expect(await store.loadHistory(before: nil, host: "host", projectId: "p", threadId: "th") == nil)
+    }
+
     @Test func appliesProjectChangesAndUpdatesThreadLists() async {
         let root = temporaryCacheRoot()
         defer { try? FileManager.default.removeItem(at: root) }

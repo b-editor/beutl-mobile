@@ -59,7 +59,8 @@ final class AgentThreadModel {
     /// Cards with a response on its way to the desktop.
     private(set) var respondingSurfaceKeys: Set<String> = []
 
-    /// Turns the subscription replaced or added to since it (last) started: newer than any page of history.
+    /// Turns the subscription replaced or added to since it (last) started, or the desktop last went back: newer than
+    /// any page of history.
     @ObservationIgnored private var live: Set<String> = []
     /// Bumps on each resync, so an older one's pages are dropped.
     @ObservationIgnored private var generation = 0
@@ -135,6 +136,14 @@ final class AgentThreadModel {
                 }
             }
             refresh()
+        case .rewound(let rewound):
+            transcript.rewind(to: rewound.rewoundTurnId)
+            // The desktop goes back only between turns, so every turn left is stored whole.
+            live = []
+            // What it kept can be older than everything that was held.
+            if transcript.turns.isEmpty, rewound.throughTurnId != nil { loadState = .loading }
+            refresh()
+            startResync()
         case .resync:
             live = []
             startResync()
@@ -428,8 +437,9 @@ final class AgentThreadModel {
         }
     }
 
-    /// After `resumed: false`: reads pages from the newest back until one reaches a turn already held (past the
-    /// page's first turn, which may be cut), then replaces the turns they hold.
+    /// After `resumed: false` or a rewind: reads pages from the newest back until one reaches a turn already held (past
+    /// the page's first turn, which may be cut), then replaces the turns they hold. After a rewind they replace all the
+    /// turns held, so they go back to the first of them.
     private func startResync() {
         generation += 1
         let generation = generation
@@ -438,7 +448,8 @@ final class AgentThreadModel {
     }
 
     private func resync(generation: Int) async {
-        let held = Set(transcript.turns.compactMap(\.turnId))
+        let older = transcript.turns.compactMap(\.turnId).filter { !live.contains($0) }
+        let held = Set(transcript.hasHistory ? older : Array(older.prefix(1)))
         for attempt in 0..<3 {
             if attempt > 0 {
                 // A failed catch-up is tried again; the turns held stay on screen meanwhile.
@@ -458,7 +469,7 @@ final class AgentThreadModel {
                     let reachesHeld = turns.dropFirst().contains {
                         $0.turnId.map { held.contains($0) && !live.contains($0) } ?? false
                     }
-                    if reachesHeld || !page.hasMore { break }
+                    if held.isEmpty || reachesHeld || !page.hasMore { break }
                     before = page.start
                 }
             } catch is CancellationError {

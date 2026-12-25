@@ -116,6 +116,11 @@ actor FakeAgentSource: AgentSource {
     {
         historyRequests.append(RemoteThreadHistoryParams(
             projectId: projectId, threadId: threadId, before: before, maxTurns: maxTurns))
+        // Read now: a page on its way holds what the thread held when it was asked for.
+        let events = thread(projectId, threadId)?.events ?? []
+        let before = min(max(before ?? events.count, 0), events.count)
+        let (entries, start) = Self.page(events, before: before, maxTurns: min(max(maxTurns ?? 10, 1), 50),
+                                         maxEvents: maxPageEvents)
         if isHoldingHistory {
             await withCheckedContinuation { heldHistory.append($0) }
         }
@@ -132,10 +137,6 @@ actor FakeAgentSource: AgentSource {
             }
             throw historyError
         }
-        let events = thread(projectId, threadId)?.events ?? []
-        let before = min(max(before ?? events.count, 0), events.count)
-        let (entries, start) = Self.page(events, before: before, maxTurns: min(max(maxTurns ?? 10, 1), 50),
-                                         maxEvents: maxPageEvents)
         return RemoteThreadHistory(events: cutEntries(entries), start: start, hasMore: start > 0)
     }
 
@@ -417,6 +418,23 @@ actor FakeAgentSource: AgentSource {
         }
     }
 
+    /// Goes back to before a turn, as the desktop does: the turn and every later one are gone. So are the states of
+    /// sessions that ended, which moves the positions of the events after them.
+    func rewind(to turnId: String, projectId: String, threadId: String) {
+        guard let index = threads[projectId]?.firstIndex(where: { $0.summary.id == threadId }),
+              let events = threads[projectId]?[index].events,
+              let start = events.firstIndex(where: { $0.turnId == turnId }) else { return }
+        let kept = events[..<start].filter {
+            if case .sessionStateChanged(let session) = $0 { session.lastEntryId != nil } else { true }
+        }
+        threads[projectId]?[index].events = kept
+        let rewound = RemoteThreadRewound(
+            threadId: threadId, rewoundTurnId: turnId, throughTurnId: kept.lazy.compactMap(\.turnId).last)
+        for subscriber in subscribers.values where subscriber.thread == threadId {
+            subscriber.continuation.yield(.rewound(rewound))
+        }
+    }
+
     /// Acts as a desktop that started a new session: tells subscribers to resync and subscribes them again.
     func sendResync(projectId: String) {
         for subscriber in subscribers.values {
@@ -530,6 +548,11 @@ actor FakeAgentSource: AgentSource {
     /// ``historyRequests`` as they come in.
     func holdHistory() {
         isHoldingHistory = true
+    }
+
+    /// Answers the history requests from now on, before the ones that wait.
+    func answerNewHistoryFirst() {
+        isHoldingHistory = false
     }
 
     func releaseHistory() {

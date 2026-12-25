@@ -16,7 +16,7 @@ struct AgentTurn: Identifiable, Equatable, Sendable {
 ///
 /// It follows the desktop's rules (b-editor/beutl `docs/remote-control/README.md`, "Threads"): a turn is the unit the
 /// phone replaces, events without a turn ID belong to the turn before them, a history page may start inside a turn,
-/// and the first live event of a subscription replaces the latest turn.
+/// the first live event of a subscription replaces the latest turn, and a rewind takes a turn and every later one.
 struct AgentTranscript: Equatable, Sendable {
     private(set) var turns: [AgentTurn] = []
     /// The position of the first held event in the stored history: `before` for the page before it. Nil until a
@@ -75,8 +75,8 @@ struct AgentTranscript: Equatable, Sendable {
     ///
     /// - Turns the pages share with the held ones replace them by ID, except those in `live`: turns the subscription
     ///   has replaced or added to since it started, which are newer than any page.
-    /// - Held turns older than the pages stay, when the pages reach a held turn. Pages that reach none replace
-    ///   everything held but the `live` turns.
+    /// - Held turns older than the pages stay, when the pages reach a held turn. Pages that reach none, or that come
+    ///   after a rewind, replace everything held but the `live` turns.
     mutating func merge(newest pages: [RemoteThreadHistory], live: Set<String>) {
         guard let oldest = pages.first else { return }
         var fresh = Self.group(pages.flatMap(\.events))
@@ -86,7 +86,7 @@ struct AgentTranscript: Equatable, Sendable {
         var prefix: [AgentTurn] = []
         var reachesHeld = false
         // Turns the subscription replaced are newer than the pages; only a turn held from before anchors them.
-        if let known = fresh.indices.dropFirst().first(where: {
+        if hasHistory, let known = fresh.indices.dropFirst().first(where: {
             fresh[$0].turnId.map { held[$0] != nil && !live.contains($0) } ?? false
         }),
            let heldIndex = turns.firstIndex(where: { $0.turnId == fresh[known].turnId })
@@ -129,6 +129,18 @@ struct AgentTranscript: Equatable, Sendable {
             return [turnId]
         }
         return append(batch.events)
+    }
+
+    /// Drops the turn the desktop went back to and every later one (`threads/rewound`). A turn that is not held comes
+    /// before all that are, so none of them stays.
+    ///
+    /// The desktop stores the turns before it anew, and their positions can move. So no page of history is held any
+    /// more: the next pages take the place of what is left. Whether something comes before that does not change.
+    mutating func rewind(to turnId: String) {
+        turns.removeSubrange((turns.firstIndex { $0.turnId == turnId } ?? 0)...)
+        wholeTurns.formIntersection(turns.compactMap(\.turnId))
+        historyStart = nil
+        if turns.isEmpty { hasEarlier = false }
     }
 
     private mutating func append(_ entries: [RemoteTimelineEntry]) -> Set<String> {

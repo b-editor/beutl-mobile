@@ -9,10 +9,13 @@ enum RemoteThreadMethods {
     static let subscribe = "threads/subscribe"
     static let unsubscribe = "threads/unsubscribe"
     static let event = "threads/event"
+    static let rewound = "threads/rewound"
     static let toolOutput = "threads/toolOutput"
     static let openProject = "projects/open"
     static let closeProject = "projects/close"
 
+    /// The capability of ``rewound``: the desktop sends it only to phones that list this.
+    static let rewindCapability = "threads.rewind"
     /// The capability of the methods that act on threads.
     static let writeCapability = "threads.write"
     static let providers = "agents/providers"
@@ -153,15 +156,27 @@ actor RemoteAgentSource: AgentSource {
         let states = connection.states()
         let forwarders = [
             Task {
-                for await notification in notifications where notification.method == RemoteThreadMethods.event {
-                    guard let batch = try? JSONValue.decode(LenientEvents.self, from: notification.params ?? .null),
-                          batch.threadId == threadId else { continue }
-                    let update = RemoteThreadEvents(
-                        threadId: batch.threadId, events: batch.events.entries, replace: batch.replace,
-                        turnId: batch.turnId)
-                    await cache?.recordLive(
-                        update, host: connection.hostFingerprint, projectId: projectId, threadId: threadId)
-                    events.push(.events(update))
+                for await notification in notifications {
+                    switch notification.method {
+                    case RemoteThreadMethods.event:
+                        guard let batch = try? JSONValue.decode(LenientEvents.self, from: notification.params ?? .null),
+                              batch.threadId == threadId else { continue }
+                        let update = RemoteThreadEvents(
+                            threadId: batch.threadId, events: batch.events.entries, replace: batch.replace,
+                            turnId: batch.turnId)
+                        await cache?.recordLive(
+                            update, host: connection.hostFingerprint, projectId: projectId, threadId: threadId)
+                        events.push(.events(update))
+                    case RemoteThreadMethods.rewound:
+                        guard let rewound = try? notification.decodeParams(as: RemoteThreadRewound.self),
+                              rewound.threadId == threadId else { continue }
+                        await cache?.rewind(
+                            to: rewound.rewoundTurnId, host: connection.hostFingerprint, projectId: projectId,
+                            threadId: threadId)
+                        events.push(.rewound(rewound))
+                    default:
+                        continue
+                    }
                 }
             },
             Task {
@@ -191,6 +206,8 @@ actor RemoteAgentSource: AgentSource {
                 switch event {
                 case .events(let batch):
                     continuation.yield(.events(batch))
+                case .rewound(let rewound):
+                    continuation.yield(.rewound(rewound))
                 case .resync:
                     continuation.yield(.resync)
                     if let update = await self.subscribeOnce(params) { continuation.yield(update) }
@@ -409,6 +426,7 @@ actor RemoteAgentSource: AgentSource {
 
     private enum Incoming: Sendable {
         case events(RemoteThreadEvents)
+        case rewound(RemoteThreadRewound)
         case resync
     }
 

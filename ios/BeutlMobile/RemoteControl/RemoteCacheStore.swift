@@ -125,12 +125,35 @@ actor RemoteCacheStore {
         if let before { return entry.pages[String(before)] }
         guard let latest = entry.pages[pageKey(nil)] else { return nil }
         guard !entry.live.isEmpty else { return latest }
-        // Rebuild the newest page with the live events that arrived after it was stored.
+        return Self.page(latest, with: Self.turns(latest, entry.live))
+    }
+
+    /// The newest page with the live events that arrived after it was stored.
+    private static func turns(_ latest: RemoteThreadHistory, _ live: [RemoteThreadEvents]) -> AgentTranscript {
         var transcript = AgentTranscript()
         transcript.merge(newest: [latest], live: [])
-        for batch in entry.live { transcript.apply(batch) }
-        return RemoteThreadHistory(
+        for batch in live { transcript.apply(batch) }
+        return transcript
+    }
+
+    private static func page(_ latest: RemoteThreadHistory, with transcript: AgentTranscript) -> RemoteThreadHistory {
+        RemoteThreadHistory(
             events: transcript.turns.flatMap(\.events), start: latest.start, hasMore: latest.hasMore)
+    }
+
+    /// Drops a turn the desktop went back to and every later one. The pages before the newest go as well: the positions
+    /// they are stored under have moved, and the history is read again after a rewind.
+    func rewind(to turnId: String, host: String, projectId: String, threadId: String) {
+        guard var entry = readEntry(host: host, projectId: projectId, threadId: threadId) else { return }
+        let latest = entry.pages[pageKey(nil)]
+        entry.pages = [:]
+        if let latest {
+            var transcript = Self.turns(latest, entry.live)
+            transcript.rewind(to: turnId)
+            if !transcript.turns.isEmpty { entry.pages[pageKey(nil)] = Self.page(latest, with: transcript) }
+        }
+        entry.live = []
+        store(entry, host: host, projectId: projectId, threadId: threadId)
     }
 
     func recordLive(

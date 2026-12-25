@@ -378,6 +378,50 @@ struct RemoteControlClientTests {
         await stop(client)
     }
 
+    @Test func tellsWhenTheDesktopWentBackInOrderWithTheEvents() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let host = await makeHost(capabilities: ["projects", "threads", "threads.rewind"])
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let connection = try #require(client.agentSource(forHost: fingerprint) as? RemoteAgentSource).connection
+        try await connect(client, to: fingerprint)
+        // With an offline copy of its own, which holds two turns.
+        let root = FileManager.default.temporaryDirectory.appending(path: "BeutlCacheTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = RemoteCacheStore(root: root)
+        let source = RemoteAgentSource(connection: connection, cache: cache)
+        let turns = (1...3).map { index in
+            FakeTurn(threadId: "th", turnId: "t\(index)", at: .now).user("q\(index)").events
+                .map { RemoteTimelineEntry(event: $0) }
+        }
+        await cache.saveHistory(
+            RemoteThreadHistory(events: turns[0] + turns[1], start: 0, hasMore: false), before: nil,
+            host: fingerprint, projectId: "p", threadId: "th")
+
+        let updates = await source.subscribe(projectId: "p", threadId: "th")
+        var iterator = updates.makeAsyncIterator()
+        let request = try await next(host.received)
+        let subscribed = RemoteThreadSubscribed(isRunning: false, turnId: nil)
+        await host.respond(to: request, result: try JSONValue.encode(subscribed))
+        #expect(await iterator.next() == .subscribed(subscribed))
+        // The desktop tells only phones that list the capability.
+        #expect(await connection.session?.supports("threads.rewind") == true)
+
+        let rewound = RemoteThreadRewound(threadId: "th", rewoundTurnId: "t2", throughTurnId: "t1")
+        let batch = RemoteThreadEvents(threadId: "th", events: turns[2])
+        // Another thread's is skipped.
+        let other = RemoteThreadRewound(threadId: "other", rewoundTurnId: "t9")
+        await host.notifyClient("threads/rewound", params: try JSONValue.encode(other))
+        await host.notifyClient("threads/rewound", params: try JSONValue.encode(rewound))
+        await host.notifyClient("threads/event", params: try JSONValue.encode(batch))
+        #expect(await iterator.next() == .rewound(rewound))
+        #expect(await iterator.next() == .events(batch))
+        #expect(await cache.loadHistory(before: nil, host: fingerprint, projectId: "p", threadId: "th")?.events
+            == turns[0] + turns[2])
+        await stop(client)
+    }
+
     @Test func aProjectListResyncTriesAgainAfterATimeout() async throws {
         let deadlines = DeadlineController()
         let client = makeClient(deadlines: deadlines)

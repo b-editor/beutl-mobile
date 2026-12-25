@@ -311,7 +311,8 @@ sheet says the desktop is offline.
 
 The feed is padded 18 pt (24 on iPad, max width 820), and follows its end while the user is at the bottom; scrolling
 up stops following until they return. Reaching the top or "Load earlier activity" (glass capsule) fetches the page
-before the held history.
+before the held history. When the desktop goes back to an earlier message, to edit it or to try it again, that turn and
+every later one leave the feed at once.
 
 - **User message**: a bubble at the trailing edge (`surfaceHigh`, corners 20 with the bottom-trailing one 6, at most
   85% of the width, 15 × 11 pt padding). Attachments sit above the text as small chips (photo, film, frame or
