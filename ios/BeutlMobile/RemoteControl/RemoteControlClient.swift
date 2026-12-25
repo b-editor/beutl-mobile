@@ -61,7 +61,7 @@ final class RemoteControlClient: RemoteControlStatus {
             RemoteThreadMethods.filesCapability,
             RemoteHostedRepositoryMethods.capability,
             RemoteFileMethods.capability,
-            RemotePlaybackMethods.capability, RemoteTimelineMethods.capability,
+            RemotePlaybackMethods.capability, RemotePlaybackMethods.reducedCapability, RemoteTimelineMethods.capability,
         ]
             where !options.capabilities.contains(capability)
         {

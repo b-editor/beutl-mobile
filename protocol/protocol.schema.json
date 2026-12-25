@@ -98,6 +98,63 @@
         "timestamp"
       ]
     },
+    "AgentBackgroundWorkChanged": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "backgroundWorkChanged"
+        },
+        "running": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "turnId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "toolCallId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "turnId",
+              "toolCallId"
+            ]
+          }
+        },
+        "waitsForTurn": {
+          "type": "boolean"
+        },
+        "mayGoOn": {
+          "type": "boolean",
+          "default": false
+        },
+        "threadId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "turnId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "type",
+        "running",
+        "waitsForTurn",
+        "threadId",
+        "timestamp"
+      ]
+    },
     "AgentCompactionCompleted": {
       "type": "object",
       "properties": {
@@ -478,6 +535,39 @@
         "timestamp"
       ]
     },
+    "AgentNextMessagePredicted": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "nextMessagePredicted"
+        },
+        "text": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "turnId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "type",
+        "text",
+        "threadId",
+        "timestamp"
+      ]
+    },
     "AgentPermissionRequested": {
       "type": "object",
       "properties": {
@@ -750,6 +840,13 @@
           ],
           "default": null
         },
+        "lastEntryId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
         "threadId": {
           "type": "string",
           "format": "uuid"
@@ -769,6 +866,39 @@
       "required": [
         "type",
         "state",
+        "threadId",
+        "timestamp"
+      ]
+    },
+    "AgentSessionTitleChanged": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "sessionTitleChanged"
+        },
+        "title": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "turnId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "type",
+        "title",
         "threadId",
         "timestamp"
       ]
@@ -909,6 +1039,12 @@
           "$ref": "#/$defs/AgentComposerSuggestionsChanged"
         },
         {
+          "$ref": "#/$defs/AgentBackgroundWorkChanged"
+        },
+        {
+          "$ref": "#/$defs/AgentUsageLimitsChanged"
+        },
+        {
           "$ref": "#/$defs/AgentTurnStarted"
         },
         {
@@ -952,6 +1088,12 @@
         },
         {
           "$ref": "#/$defs/AgentSessionStateChanged"
+        },
+        {
+          "$ref": "#/$defs/AgentSessionTitleChanged"
+        },
+        {
+          "$ref": "#/$defs/AgentNextMessagePredicted"
         },
         {
           "$ref": "#/$defs/AgentErrorNotice"
@@ -1369,6 +1511,23 @@
         "error": {
           "type": "string"
         },
+        "diagnosticKind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "cliMissing",
+            "authRequired",
+            "outdatedCli",
+            "rateLimited",
+            "mcpUnavailable",
+            "sessionUnavailable",
+            "generic",
+            null
+          ],
+          "default": null
+        },
         "threadId": {
           "type": "string",
           "format": "uuid"
@@ -1433,6 +1592,361 @@
                   "integer"
                 ],
                 "pattern": "^-?(?:0|[1-9]\\d*)$"
+              },
+              "sceneId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "changes": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "default": null
+                    },
+                    "oldValue": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        },
+                        "color": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "default": null
+                        },
+                        "seconds": {
+                          "type": [
+                            "string",
+                            "number",
+                            "null"
+                          ],
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+                          "default": null
+                        }
+                      },
+                      "required": [
+                        "text"
+                      ],
+                      "default": null
+                    },
+                    "newValue": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        },
+                        "color": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "default": null
+                        },
+                        "seconds": {
+                          "type": [
+                            "string",
+                            "number",
+                            "null"
+                          ],
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+                          "default": null
+                        }
+                      },
+                      "required": [
+                        "text"
+                      ],
+                      "default": null
+                    },
+                    "timeSeconds": {
+                      "type": [
+                        "string",
+                        "number",
+                        "null"
+                      ],
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+                      "default": null
+                    },
+                    "objectIds": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      },
+                      "default": null
+                    },
+                    "property": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "default": null
+                    },
+                    "keyFrameId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "default": null
+                    },
+                    "markerId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "default": null
+                    },
+                    "count": {
+                      "type": [
+                        "string",
+                        "integer"
+                      ],
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "default": 1
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "title"
+                  ]
+                },
+                "default": null
+              },
+              "elements": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "elementId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "changed",
+                        "added",
+                        "removed"
+                      ]
+                    },
+                    "startSeconds": {
+                      "type": [
+                        "string",
+                        "number"
+                      ],
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$"
+                    },
+                    "durationSeconds": {
+                      "type": [
+                        "string",
+                        "number"
+                      ],
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$"
+                    },
+                    "layer": {
+                      "type": [
+                        "string",
+                        "integer"
+                      ],
+                      "pattern": "^-?(?:0|[1-9]\\d*)$"
+                    },
+                    "changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "default": null
+                          },
+                          "oldValue": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "text": {
+                                "type": "string"
+                              },
+                              "color": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "default": null
+                              },
+                              "seconds": {
+                                "type": [
+                                  "string",
+                                  "number",
+                                  "null"
+                                ],
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+                                "default": null
+                              }
+                            },
+                            "required": [
+                              "text"
+                            ],
+                            "default": null
+                          },
+                          "newValue": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "text": {
+                                "type": "string"
+                              },
+                              "color": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "default": null
+                              },
+                              "seconds": {
+                                "type": [
+                                  "string",
+                                  "number",
+                                  "null"
+                                ],
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+                                "default": null
+                              }
+                            },
+                            "required": [
+                              "text"
+                            ],
+                            "default": null
+                          },
+                          "timeSeconds": {
+                            "type": [
+                              "string",
+                              "number",
+                              "null"
+                            ],
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+                            "default": null
+                          },
+                          "objectIds": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "items": {
+                              "type": "string"
+                            },
+                            "default": null
+                          },
+                          "property": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "default": null
+                          },
+                          "keyFrameId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "default": null
+                          },
+                          "markerId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "default": null
+                          },
+                          "count": {
+                            "type": [
+                              "string",
+                              "integer"
+                            ],
+                            "pattern": "^-?(?:0|[1-9]\\d*)$",
+                            "default": 1
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "title"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "elementId",
+                    "name",
+                    "status",
+                    "startSeconds",
+                    "durationSeconds",
+                    "layer",
+                    "changes"
+                  ]
+                },
+                "default": null
+              },
+              "elementCount": {
+                "type": [
+                  "string",
+                  "integer",
+                  "null"
+                ],
+                "pattern": "^-?(?:0|[1-9]\\d*)$",
+                "default": null
+              },
+              "changeCount": {
+                "type": [
+                  "string",
+                  "integer",
+                  "null"
+                ],
+                "pattern": "^-?(?:0|[1-9]\\d*)$",
+                "default": null
               }
             },
             "required": [
@@ -1518,6 +2032,9 @@
         "type": {
           "type": "string",
           "const": "turnStarted"
+        },
+        "isContinuation": {
+          "type": "boolean"
         },
         "threadId": {
           "type": "string",
@@ -1654,6 +2171,82 @@
         "type",
         "toolCallId",
         "surfaceId",
+        "threadId",
+        "timestamp"
+      ]
+    },
+    "AgentUsageLimitsChanged": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "usageLimitsChanged"
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "usedPercent": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$"
+              },
+              "windowMinutes": {
+                "type": [
+                  "string",
+                  "integer",
+                  "null"
+                ],
+                "pattern": "^-?(?:0|[1-9]\\d*)$",
+                "default": null
+              },
+              "resetsAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "default": null
+              },
+              "model": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "isReached": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "required": [
+              "usedPercent"
+            ]
+          }
+        },
+        "threadId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "turnId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "type",
+        "limits",
         "threadId",
         "timestamp"
       ]
@@ -1804,6 +2397,153 @@
             "required": [
               "kind",
               "name"
+            ]
+          },
+          "default": null
+        },
+        "notes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "startSeconds": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$"
+              },
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "endSeconds": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ],
+                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+                "default": null
+              },
+              "sceneId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "sceneName": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              },
+              "region": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "x": {
+                    "type": [
+                      "string",
+                      "number"
+                    ],
+                    "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$"
+                  },
+                  "y": {
+                    "type": [
+                      "string",
+                      "number"
+                    ],
+                    "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$"
+                  },
+                  "width": {
+                    "type": [
+                      "string",
+                      "number"
+                    ],
+                    "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$"
+                  },
+                  "height": {
+                    "type": [
+                      "string",
+                      "number"
+                    ],
+                    "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$"
+                  },
+                  "path": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": [
+                        "string",
+                        "number"
+                      ],
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$"
+                    },
+                    "default": null
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "default": null
+              },
+              "elements": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "isBehind": {
+                      "type": "boolean",
+                      "default": false
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ]
+                },
+                "default": null
+              },
+              "imagePath": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "default": null
+              }
+            },
+            "required": [
+              "id",
+              "startSeconds"
             ]
           },
           "default": null
@@ -3324,6 +4064,7 @@
     "RemotePreviewQuality": {
       "enum": [
         "full",
+        "reduced",
         "background"
       ]
     },
@@ -3336,7 +4077,7 @@
           "type": "string"
         },
         "mode": {
-          "description": "background while the picture is only a blurred backdrop, full while the preview is shown.",
+          "description": "full while the preview is shown, reduced to show it with less data (needs the \"playback.reduced\" capability), background while the picture is only a blurred backdrop.",
           "$ref": "#/$defs/RemotePreviewQuality"
         }
       },
@@ -4613,6 +5354,32 @@
       "required": [
         "projectId",
         "threadId"
+      ]
+    },
+    "RemoteThreadRewound": {
+      "description": "The parameters of threads/rewound: the desktop rewound a subscribed thread, removing rewoundTurnId and every later turn. Drop rewoundTurnId and every later turn before applying later events.",
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "description": "The thread's ID.",
+          "type": "string"
+        },
+        "rewoundTurnId": {
+          "description": "The turn ID that was rewound; drop this turn and every turn after it.",
+          "type": "string"
+        },
+        "throughTurnId": {
+          "description": "The last turn ID that remains in the transcript, or absent when no turn remains.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "threadId",
+        "rewoundTurnId"
       ]
     },
     "RemoteThreadSendParams": {

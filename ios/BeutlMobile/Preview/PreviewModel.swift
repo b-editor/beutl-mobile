@@ -95,6 +95,8 @@ final class PreviewModel {
     @ObservationIgnored var agentWorks = false { didSet { sendQualityIfNeeded() } }
     /// The scene is about to play: the quality for playing goes out first.
     @ObservationIgnored private var isStarting = false
+    /// The desktop has ``RemotePreviewQuality/reduced``, until one older than this app turns it down.
+    private(set) var hasReducedQuality = true
     /// The quality the desktop took for the current stream; nil while that is not known.
     @ObservationIgnored private var sentQuality: RemotePreviewQuality?
     /// The task that sends the quality, one request at a time.
@@ -248,7 +250,9 @@ final class PreviewModel {
 
     /// The stream quality to ask the desktop for now.
     var requestedQuality: RemotePreviewQuality {
-        dataUse.quality(isMetered: isMetered, agentWorks: agentWorks, isPlaying: isPlaying || isStarting)
+        dataUse.quality(
+            isMetered: isMetered, agentWorks: agentWorks, isPlaying: isPlaying || isStarting,
+            hasReduced: hasReducedQuality)
     }
 
     func setDataUse(_ use: PreviewDataUse) {
@@ -274,6 +278,11 @@ final class PreviewModel {
                     sentQuality = nil
                     do {
                         try await source.setQuality(projectId: projectId, mode: mode)
+                    } catch is RemoteReducedQualityUnsupportedError {
+                        // The quality an older desktop has instead goes out next. When that one has no sound, the phone
+                        // is silent at once, as the mute button says.
+                        hasReducedQuality = false
+                        peer?.setMuted(isSilent)
                     } catch let error as RemoteRPCError where error.code == RemoteErrorCodes.methodNotFound {
                         // An older desktop keeps the stream it has.
                     } catch where connectionId != connection && !Task.isCancelled {
@@ -288,8 +297,11 @@ final class PreviewModel {
 
     // MARK: Sound
 
-    /// Whether the stream's sound is off: the user muted it, or saving data leaves it out.
-    var isSilent: Bool { isMuted || dataUse == .saving }
+    /// Whether the stream's sound is off: the user muted it, or the stream has none.
+    var isSilent: Bool { isMuted || lacksSound }
+
+    /// A desktop without ``RemotePreviewQuality/reduced`` leaves the sound out to save data.
+    var lacksSound: Bool { dataUse == .saving && !hasReducedQuality }
 
     func setMuted(_ isMuted: Bool) {
         self.isMuted = isMuted
@@ -531,6 +543,7 @@ final class PreviewModel {
         connectionId = id
         offerAccepted = false
         sentQuality = nil
+        hasReducedQuality = true
         hasAnswer = false
         localCandidates = []
         remoteCandidates = []

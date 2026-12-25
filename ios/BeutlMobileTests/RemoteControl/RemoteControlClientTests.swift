@@ -307,6 +307,24 @@ struct RemoteControlClientTests {
         await stop(client)
     }
 
+    @Test func asksADesktopThatHasItForTheReducedPreviewQuality() async throws {
+        let client = makeClient()
+        client.setActive(true)
+        let host = await makeHost(capabilities: ["playback", "playback.reduced"])
+        _ = try await FakeDesktop.connect(to: relay, host: host)
+        let fingerprint = await host.publicKey.fingerprint
+        let source = client.previewSource(forHost: fingerprint)
+        try await connect(client, to: fingerprint)
+
+        async let changed: Void = source.setQuality(projectId: "p", mode: .reduced)
+        let request = try await next(host.received)
+        #expect(request["method"] == "preview/setQuality")
+        #expect(request["params"] == .object(["projectId": "p", "mode": "reduced"]))
+        await host.respond(to: request, result: .null)
+        try await changed
+        await stop(client)
+    }
+
     @Test func aSilentDesktopDoesNotHoldADetachedProjectClose() async throws {
         let deadlines = DeadlineController()
         let client = makeClient(deadlines: deadlines)

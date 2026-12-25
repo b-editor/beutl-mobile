@@ -55,7 +55,9 @@ actor RemotePreviewSource: PreviewSource {
 
     func setQuality(projectId: String, mode: RemotePreviewQuality) async throws {
         let params = try JSONValue.encode(RemotePreviewQualityParams(projectId: projectId, mode: mode))
-        _ = try await call(RemotePlaybackMethods.setQuality, params: params, retry: false)
+        _ = try await call(
+            RemotePlaybackMethods.setQuality, params: params, retry: false,
+            capability: mode == .reduced ? RemotePlaybackMethods.reducedCapability : RemotePlaybackMethods.capability)
     }
 
     func close(projectId: String) async {
@@ -155,10 +157,7 @@ actor RemotePreviewSource: PreviewSource {
         while true {
             try await waitUntilConnected()
             if let session = await connection.session, await !session.isClosed {
-                guard await session.supports(capability) else {
-                    if capability == RemoteTimelineMethods.capability { throw RemoteTimelineUnsupportedError() }
-                    throw RemotePlaybackUnsupportedError()
-                }
+                guard await session.supports(capability) else { throw Self.unsupported(capability) }
                 do {
                     return try await session.request(method, params: params)
                 } catch let error as RemoteSessionClosedError {
@@ -166,6 +165,15 @@ actor RemotePreviewSource: PreviewSource {
                 }
             }
             try await Task.sleep(for: retryDelay)
+        }
+    }
+
+    /// What a desktop without the capability is too old for.
+    private static func unsupported(_ capability: String) -> any Error {
+        switch capability {
+        case RemoteTimelineMethods.capability: RemoteTimelineUnsupportedError()
+        case RemotePlaybackMethods.reducedCapability: RemoteReducedQualityUnsupportedError()
+        default: RemotePlaybackUnsupportedError()
         }
     }
 
