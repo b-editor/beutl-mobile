@@ -130,6 +130,8 @@ protocol PreviewPeer: AnyObject {
     func setAnswer(_ sdp: String) async throws
     /// Adds one of the desktop's ICE candidates.
     func addCandidate(_ candidate: String, sdpMid: String?) async throws
+    /// Turns the stream's sound off or back on.
+    func setMuted(_ isMuted: Bool)
     func close()
 }
 
@@ -206,5 +208,6 @@ final class NoPreviewPeer: PreviewPeer {
     func makeOffer() async throws -> String { throw RemoteNotConnectedError() }
     func setAnswer(_ sdp: String) async throws {}
     func addCandidate(_ candidate: String, sdpMid: String?) async throws {}
+    func setMuted(_ isMuted: Bool) {}
     func close() {}
 }

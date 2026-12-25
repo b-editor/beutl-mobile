@@ -334,6 +334,8 @@ final class FakePreviewPeer: PreviewPeer {
 
     func addCandidate(_ candidate: String, sdpMid: String?) async throws {}
 
+    func setMuted(_ isMuted: Bool) {}
+
     func close() {
         continuation.finish()
         frameContinuation.finish()

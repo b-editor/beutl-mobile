@@ -179,6 +179,12 @@ struct ProjectStage: View {
                     StagePlayButton(preview: preview, isOffline: isOffline)
                     StageTimecode(preview: preview)
                     Spacer(minLength: 0)
+                    PreviewMuteButton(model: preview, size: 36)
+                        .symbolVariant(.fill)
+                        .font(.system(size: 14, weight: .semibold))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white)
+                        .glassEffect(.regular.interactive(), in: .circle)
                     Button(action: onExpand) {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 14, weight: .semibold))

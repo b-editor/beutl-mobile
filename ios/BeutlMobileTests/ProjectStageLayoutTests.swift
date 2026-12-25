@@ -17,8 +17,6 @@ struct ProjectStageLayoutTests {
         #expect(!AgentProjectLayout.isSplit(width: 402))
         #expect(!AgentProjectLayout.isSplit(width: 454))
         #expect(AgentProjectLayout.isSplit(width: AgentProjectLayout.minSplitWidth))
-        // The stage shows the picture sharp, so the stream runs at full quality.
-        #expect(AgentProjectLayout.previewQuality == .full)
     }
 
     // MARK: Open stage
