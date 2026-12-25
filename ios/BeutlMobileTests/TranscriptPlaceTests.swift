@@ -109,9 +109,13 @@ struct TranscriptPlaceTests {
 
     /// Where the text to read is on the screen: its layer is the only one as wide.
     private func readText(in feed: UIScrollView) -> CGFloat? {
+        lines(200..<280, in: feed).first.map { $0.convert($0.bounds, to: feed.window?.layer).minY }
+    }
+
+    /// The layers of the feed that hold one line of text as wide as `widths`.
+    private func lines(_ widths: Range<CGFloat>, in feed: UIScrollView) -> [CALayer] {
         func layers(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(layers) }
-        let text = layers(feed.layer).first { (200..<280).contains($0.bounds.width) && $0.bounds.height < 30 }
-        return text.map { $0.convert($0.bounds, to: feed.window?.layer).minY }
+        return layers(feed.layer).filter { widths.contains($0.bounds.width) && $0.bounds.height < 30 }
     }
 
     private func distanceFromEnd(_ feed: UIScrollView) -> CGFloat {
@@ -123,16 +127,18 @@ struct TranscriptPlaceTests {
         #expect(condition(), what)
     }
 
-    /// The last turn's reply goes on by a line.
+    /// The last turn's reply goes on by a line, which is wider than any other text.
     private func writeLine(_ source: FakeAgentSource) async {
-        let more = FakeTurn(threadId: "th", turnId: "t24", at: .now).delta("\n\nOne more line", message: "last")
+        let more = FakeTurn(threadId: "th", turnId: "t24", at: .now)
+        more.delta("\n\nWritten while the text above is being read", message: "last")
         await source.send(more.events, projectId: "p", threadId: "th")
     }
 
-    /// Lets the history held back come in, and expects `turns` in the feed and the text to read where it was.
+    /// Lets the history held back come in, and expects `turns` in the feed and the text to read where it was. Returns
+    /// where that is.
     private func letHistoryIn(
         _ source: FakeAgentSource, _ model: AgentThreadModel, _ feed: UIScrollView, turns: Int, whileScrolling: Bool
-    ) async throws {
+    ) async throws -> CGFloat {
         if whileScrolling { putFinger(on: feed) }
         let place = try #require(readText(in: feed)), offset = feed.contentOffset.y
         await source.releaseHistory()
@@ -147,6 +153,7 @@ struct TranscriptPlaceTests {
         }
         await waitUntil("the turns above") { feed.contentOffset.y > offset + 100 }
         #expect(abs((readText(in: feed) ?? 0) - place) < 1)
+        return place
     }
 
     @Test(arguments: [false, true])
@@ -161,12 +168,17 @@ struct TranscriptPlaceTests {
             await source.holdHistory()
             try await scrollUp(feed)
             // The second page comes in with the feed left as the first one did.
+            var places: [CGFloat] = []
             for turns in [4, 14] {
                 Task { await model.loadEarlier() }
                 await waitUntil("the request") { model.isLoadingEarlier }
                 await source.setMaxPageEvents(.max)
-                try await letHistoryIn(source, model, feed, turns: turns, whileScrolling: whileScrolling)
+                try await places.append(
+                    letHistoryIn(source, model, feed, turns: turns, whileScrolling: whileScrolling))
+                try await Task.sleep(for: .milliseconds(200))
             }
+            places.append(readText(in: feed) ?? 0)
+            #expect(places.allSatisfy { abs($0 - places[0]) < 1 })
         }
     }
 
@@ -177,17 +189,14 @@ struct TranscriptPlaceTests {
         let model = AgentThreadModel(projectId: "p", threadId: "th", source: source)
         try await show(model) { feed in
             try await scrollUp(feed)
-            try await letHistoryIn(source, model, feed, turns: 10, whileScrolling: whileScrolling)
+            let place = try await letHistoryIn(source, model, feed, turns: 10, whileScrolling: whileScrolling)
 
-            // Then the feed is the user's again: that the reply grows below the text does not move it either.
-            try await Task.sleep(for: .milliseconds(300))
-            let place = try #require(readText(in: feed))
-            let events = try #require(model.transcript.turns.last?.events.count)
-            for line in 1...5 {
+            // The reply that the text is in grows below it, at once and for a while.
+            for _ in 1...10 {
                 await writeLine(source)
-                await waitUntil("the line") { model.transcript.turns.last?.events.count == events + line }
-                try await Task.sleep(for: .milliseconds(20))
+                try await Task.sleep(for: .milliseconds(40))
             }
+            await waitUntil("the lines") { lines(290..<366, in: feed).count >= 10 }
             #expect(abs((readText(in: feed) ?? 0) - place) < 1)
         }
     }

@@ -21,6 +21,8 @@ struct AgentThreadView: View {
     @State private var place = TranscriptPlace()
     /// What the feed begins with while the user reads further up: earlier turns wait until it rests.
     @State private var shownTop: FeedTop?
+    /// The rows shown while one of them tells the position. Were that one to grow meanwhile, the text in it would move.
+    @State private var heldRows: [AgentRow] = []
     @State private var showMediaPicker = false
     @State private var pickerItem: PhotosPickerItem?
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -101,7 +103,7 @@ struct AgentThreadView: View {
     private var isHeldByRow: Bool { position.viewID != nil }
 
     private func rows(from first: AgentRow.ID?) -> ArraySlice<AgentRow> {
-        let rows = model.timeline.rows
+        let rows = isHeldByRow ? heldRows : model.timeline.rows
         return rows[(rows.firstIndex { $0.id == first } ?? rows.startIndex)...]
     }
 
@@ -116,6 +118,7 @@ struct AgentThreadView: View {
             position.scrollTo(edge: .bottom)
         } else if let row = place.rowOnScreen {
             position = ScrollPosition(id: row.id, anchor: row.anchor)
+            heldRows = model.timeline.rows
         }
     }
 
@@ -170,7 +173,7 @@ struct AgentThreadView: View {
         }
         .onChange(of: top, initial: true) { showTop() }
         .task(id: isHeldByRow) {
-            // Once the turns are laid out, the feed is the user's again. The row would otherwise be held while it grows.
+            // Once the turns are laid out, the feed is the user's again, and shows what came in meanwhile.
             guard isHeldByRow, (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
             position = .leftByUser
         }
