@@ -18,6 +18,9 @@ struct AgentThreadView: View {
     /// Where the transcript is scrolled, so it can be put back on its end.
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var follow = TranscriptFollow()
+    @State private var place = TranscriptPlace()
+    /// What the feed begins with while the user reads further up: earlier turns wait until it rests.
+    @State private var shownTop: FeedTop?
     @State private var showMediaPicker = false
     @State private var pickerItem: PhotosPickerItem?
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -82,11 +85,46 @@ struct AgentThreadView: View {
         }
     }
 
+    /// What a feed begins with: its first row, and whether "Load earlier activity" is over it.
+    private struct FeedTop: Equatable {
+        var row: AgentRow.ID?
+        var hasEarlier: Bool
+    }
+
+    /// What the conversation begins with, as far as it is loaded.
+    private var top: FeedTop { FeedTop(row: model.timeline.rows.first?.id, hasEarlier: model.hasEarlier) }
+
+    /// Whether the user reads further up or moves the feed, rather than follow its end.
+    private var isReading: Bool { follow.isUserScrolling || !follow.isFollowing }
+
+    /// Whether a row tells the position: while earlier turns are laid out around it.
+    private var isHeldByRow: Bool { position.viewID != nil }
+
+    private func rows(from first: AgentRow.ID?) -> ArraySlice<AgentRow> {
+        let rows = model.timeline.rows
+        return rows[(rows.firstIndex { $0.id == first } ?? rows.startIndex)...]
+    }
+
+    /// Lets the feed begin with what the conversation does, once nothing moves it. The text being read stays in its
+    /// place: SwiftUI gets the turns and the position of a row on the screen in one update.
+    private func showTop() {
+        guard shownTop != top, place.isResting || !isReading else { return }
+        shownTop = top
+        guard isReading else { return }
+        if place.showsEnd(of: model.timeline.rows.last?.id) {
+            // The user came back to the end. A row would hold the feed there while the end moves on.
+            position.scrollTo(edge: .bottom)
+        } else if let row = place.rowOnScreen {
+            position = ScrollPosition(id: row.id, anchor: row.anchor)
+        }
+    }
+
     private var feed: some View {
-        ScrollView {
+        let shown = isReading ? shownTop ?? top : top
+        return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if model.hasEarlier {
-                    LoadEarlierButton(isLoading: model.isLoadingEarlier) {
+                if shown.hasEarlier {
+                    LoadEarlierButton(isLoading: model.isLoadingEarlier || shown != top) {
                         Task { await model.loadEarlier() }
                     }
                     .frame(maxWidth: .infinity)
@@ -98,13 +136,21 @@ struct AgentThreadView: View {
                         message: String(localized: "Ask the agent to edit this project."))
                         .padding(.top, 40)
                 }
-                ForEach(model.timeline.rows) { row in
+                ForEach(rows(from: shown.row)) { row in
                     AgentRowView(row: row, model: model, expanded: $expanded)
+                        .onGeometryChange(for: TranscriptPlace.Row.self) {
+                            .init(frame: $0.frame(in: .scrollView), first: shown.row)
+                        } action: {
+                            place.rows[row.id] = $0
+                        }
+                        .onDisappear { place.rows[row.id] = nil }
                 }
                 if let status = model.timeline.liveStatus {
                     LiveStatusRow(activity: status)
                 }
             }
+            // Not always: scrolled to its end, the feed would go by the rows alone, without the room around them.
+            .scrollTargetLayout(isEnabled: isHeldByRow)
             .frame(maxWidth: maxWidth)
             .padding(.horizontal, sizeClass == .regular ? 24 : 18)
             .padding(.top, 14)
@@ -119,7 +165,16 @@ struct AgentThreadView: View {
             // A finger resting on the list (.tracking) is not a scroll: content that settles under it must not end
             // the following.
             follow.userScrolling(phase == .interacting || phase == .decelerating)
+            place.isResting = phase == .idle
+            showTop()
         }
+        .onChange(of: top, initial: true) { showTop() }
+        .task(id: isHeldByRow) {
+            // Once the turns are laid out, the feed is the user's again. The row would otherwise be held while it grows.
+            guard isHeldByRow, (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+            position = .leftByUser
+        }
+        .onScrollGeometryChange(for: CGFloat.self, of: \.containerSize.height) { place.height = $1 }
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             TranscriptFollow.distanceFromEnd(
                 contentHeight: geometry.contentSize.height, containerHeight: geometry.containerSize.height,
