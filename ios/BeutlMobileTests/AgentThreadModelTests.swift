@@ -184,7 +184,7 @@ struct AgentThreadModelTests {
 
         // The long turn's held work is one finished section, then its reply.
         #expect(texts(model) == ["worked[group:Ran 3 tools]", "reply:done", "user:q3", "reply:a3"])
-        #expect(model.timeline.rows.first?.id == "work/t2/0")
+        #expect(model.timeline.rows.first?.id == "work/t2")
         #expect(!model.timeline.rows.contains { $0.id.hasPrefix("loose/") })
 
         // With its start in, the whole turn is the same one section.
@@ -192,7 +192,7 @@ struct AgentThreadModelTests {
         #expect(texts(model) == [
             "user:first", "reply:one", "user:long", "worked[group:Ran 6 tools]", "reply:done", "user:q3", "reply:a3",
         ])
-        #expect(model.timeline.rows.filter { $0.id.hasPrefix("work/t2/") }.map(\.id) == ["work/t2/0"])
+        #expect(model.timeline.rows.filter { $0.id.hasPrefix("work/t2") }.map(\.id) == ["work/t2"])
     }
 
     @Test func aTurnCutAfterItsUserMessageFoldsItsWork() async {
@@ -732,6 +732,61 @@ struct AgentThreadModelTests {
         ], isRunning: true)
         #expect(Self.tools(alone).last?.id == Self.tools(both).last?.id)
         #expect(alone.rows.map(\.id).suffix(2) == both.rows.map(\.id).suffix(2))
+    }
+
+    @Test func keepsRowIdsWhenAnEarlierPartOfTheirTurnComesIn() {
+        // The user writes again while the turn runs. Thoughts, answers and the user's messages have no IDs.
+        let turn = Self.turn("t1").user("go")
+        for part in 1...2 {
+            turn.reasoning("before \(part)").tool("c\(part)", "Read", output: "ok")
+                .message("said \(part)", id: "m\(part)")
+                .permission("r\(part)", tool: "Bash").permissionResolved("r\(part)", decision: "allowOnce")
+                .reasoning("after \(part)")
+            if part == 1 { turn.user("and this") }
+        }
+        turn.message("done", id: "end").completed()
+
+        // Every row and step with its ID. A call whose start is not held has no name yet.
+        func lines(_ events: ArraySlice<RemoteTimelineEntry>) -> [String] {
+            let rows = AgentTimeline.build([AgentTurn(turnId: "t1", events: Array(events))], isRunning: false).rows
+            return rows.flatMap { row -> [String] in
+                switch row {
+                case .user(let message): return ["\(row.id) \(message.text)"]
+                case .work(let section):
+                    return [row.id] + section.entries.map {
+                        if case .tool = $0 { $0.id } else { "\($0.id) \(Self.text($0))" }
+                    }
+                default: return [row.id]
+                }
+            }
+        }
+        let events = Self.entries(turn), whole = lines(events[...])
+        #expect(Set(whole).count == whole.count)
+        #expect(whole.count(where: { $0.hasPrefix("work/t1") }) == 2)
+        for start in events.indices {
+            let cut = lines(events[start...])
+            #expect(whole.filter(Set(cut).contains) == cut, "from event \(start)")
+        }
+    }
+
+    @Test func rowsThatBeginAtOneTimeHaveIdsOfTheirOwn() {
+        let time = Self.start.formatted(.iso8601)
+        let notices = ["one", "two"].map {
+            AgentErrorNotice(message: $0, threadId: Self.thread, timestamp: time)
+        }.map { RemoteTimelineEntry(event: .errorNotice($0)) }
+        let ids = AgentTimeline.build([AgentTurn(turnId: nil, events: notices)], isRunning: false).rows.map(\.id)
+        #expect(ids.count == 2)
+        #expect(Set(ids).count == 2)
+    }
+
+    @Test func aGroupStaysOpenWhenEarlierCallsJoinIt() {
+        let calls = ["a", "b", "c"].map {
+            AgentEntry.tool(AgentToolCall(id: $0, toolCallId: $0, name: $0, status: .completed))
+        }
+        let opened = AgentToolGroup(entries: Array(calls[1...])), joined = AgentToolGroup(entries: calls)
+        #expect(joined.id != opened.id)
+        #expect(joined.disclosureId(in: [opened.id]) == opened.id)
+        #expect(joined.disclosureId(in: ["group/d"]) == joined.id)
     }
 
     @Test func keepsACutUpdateMarkedCut() {

@@ -149,10 +149,10 @@ private struct WorkSectionRow: View {
     @Binding var expanded: Set<String>
 
     var body: some View {
-        let open = section.isRunning || expanded.contains(section.id)
+        let open = section.isOpen(in: expanded)
         VStack(alignment: .leading, spacing: 6) {
             if section.id.hasPrefix("loose/") {
-                WorkLog(entries: section.entries, model: model, expanded: $expanded)
+                WorkLog(section: section, model: model, expanded: $expanded)
             } else {
                 Button {
                     toggle(section.id, in: $expanded)
@@ -195,7 +195,7 @@ private struct WorkSectionRow: View {
                 .buttonStyle(.plain)
                 .disabled(section.isRunning)
                 if open {
-                    WorkLog(entries: section.entries, model: model, expanded: $expanded)
+                    WorkLog(section: section, model: model, expanded: $expanded)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
@@ -215,16 +215,18 @@ private struct WorkSectionRow: View {
 
 /// A turn's steps, one under the other, their icons joined by a line.
 private struct WorkLog: View {
-    let entries: [AgentEntry]
+    let section: AgentRow.AgentWorkSection
     let model: AgentThreadModel
     @Binding var expanded: Set<String>
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(entries) { entry in
+            ForEach(section.entries) { entry in
                 AgentEntryView(entry: entry, model: model, expanded: $expanded)
+                    .stepPlace(entry.id)
             }
         }
+        .stepLayout(section.id)
         .background(alignment: .leading) {
             Rectangle()
                 .fill(BeutlTheme.stroke)
@@ -544,16 +546,18 @@ private struct ToolGroupRow: View {
 
     var body: some View {
         WorkRow(
-            symbol: "square.stack.3d.up", id: group.id, expanded: $expanded, isFailed: group.hasFailure,
-            opensInline: true
+            symbol: "square.stack.3d.up", id: group.disclosureId(in: expanded), expanded: $expanded,
+            isFailed: group.hasFailure, opensInline: true
         ) {
             Text(group.label)
         } detail: {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(group.entries) { entry in
                     AgentEntryView(entry: entry, model: model, expanded: $expanded)
+                        .stepPlace(entry.id)
                 }
             }
+            .stepLayout(group.id)
         }
         .accessibilityHint("Shows \(group.tools.count) tool calls")
     }

@@ -24,7 +24,7 @@ enum FakeData {
         scenario != nil && UserDefaults.standard.string(forKey: "BeutlFakeStage") == "mini"
     }
 
-    /// Disclosure rows to open at launch, such as `work/t/0,tool/t/call` (`BeutlFakeExpand`), for screenshots.
+    /// Disclosure rows to open at launch, such as `work/t,tool/t/call` (`BeutlFakeExpand`), for screenshots.
     static var expandedRows: Set<String> {
         guard scenario != nil, let value = UserDefaults.standard.string(forKey: "BeutlFakeExpand"), !value.isEmpty
         else { return [] }
