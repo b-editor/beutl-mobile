@@ -13,21 +13,39 @@ struct AgentThreadView: View {
     var isReadOnly = false
     /// Freezes the preview's frame to mark an area of it for the message; nil while there is no picture to mark.
     var onMarkFrame: (() -> Void)?
-    /// Disclosure rows the user opened (finished turns, thoughts, tool calls, groups).
-    @State private var expanded: Set<String> = FakeData.expandedRows
+    /// Disclosure rows the user opened (finished turns, thoughts, tool calls, groups). Tests begin with some open.
+    @State var expanded: Set<String> = FakeData.expandedRows
     /// Where the transcript is scrolled, so it can be put back on its end.
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var follow = TranscriptFollow()
     @State private var place = TranscriptPlace()
-    /// What the feed begins with while the user reads further up: earlier turns wait until it rests.
-    @State private var shownTop: FeedTop?
-    /// The rows shown while one of them tells the position. Were that one to grow meanwhile, the text in it would move.
-    @State private var heldRows: [AgentRow] = []
+    /// The conversation as the feed shows it. Earlier activity waits until nothing moves the feed.
+    @State private var shown = FeedConversation()
+    /// The layout of what went in last: the first rows, or earlier activity.
+    @State private var layout = Layout(number: 0)
+    /// Whether the feed goes to its end once it is laid out: the end was on the screen, and no finger moved the feed
+    /// since. A thread opens on its end.
+    @State private var staysAtEnd = true
+    /// Whether the steps of the first row tell their places, as they do just before earlier ones go in. All the time,
+    /// it would slow down the scrolling of a long turn.
+    @State private var stepsTellPlaces = false
+    /// The ID of what lays the step out that tells the position, if a step does.
+    @State private var positionLayout: String?
     @State private var showMediaPicker = false
     @State private var pickerItem: PhotosPickerItem?
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     private var maxWidth: CGFloat { sizeClass == .regular ? 820 : .infinity }
+
+    /// Rows settle over a few updates of SwiftUI, however long the phone takes for each. The feed shows nothing new
+    /// meanwhile: were the row that tells the position to grow, the text in it would move.
+    private struct Layout: Equatable {
+        /// Tells one layout from the next.
+        var number: Int
+        var updatesLeft = 5
+
+        var isDone: Bool { updatesLeft == 0 }
+    }
 
     var body: some View {
         content
@@ -49,6 +67,7 @@ struct AgentThreadView: View {
                         .allowsHitTesting(false)
                     }
             }
+            .onChange(of: loaded, initial: true) { showLoaded() }
             .task { await model.run() }
             .photosPicker(isPresented: $showMediaPicker, selection: $pickerItem,
                           matching: .any(of: [.images, .videos]))
@@ -87,47 +106,68 @@ struct AgentThreadView: View {
         }
     }
 
-    /// What a feed begins with: its first row, and whether "Load earlier activity" is over it.
-    private struct FeedTop: Equatable {
-        var row: AgentRow.ID?
-        var hasEarlier: Bool
+    /// The conversation as far as it is loaded.
+    private var loaded: FeedConversation {
+        FeedConversation(
+            rows: model.timeline.rows, liveStatus: model.timeline.liveStatus, hasEarlier: model.hasEarlier,
+            start: model.transcript.historyStart)
     }
-
-    /// What the conversation begins with, as far as it is loaded.
-    private var top: FeedTop { FeedTop(row: model.timeline.rows.first?.id, hasEarlier: model.hasEarlier) }
 
     /// Whether the user reads further up or moves the feed, rather than follow its end.
     private var isReading: Bool { follow.isUserScrolling || !follow.isFollowing }
 
-    /// Whether a row tells the position: while earlier turns are laid out around it.
-    private var isHeldByRow: Bool { position.viewID != nil }
-
-    private func rows(from first: AgentRow.ID?) -> ArraySlice<AgentRow> {
-        let rows = isHeldByRow ? heldRows : model.timeline.rows
-        return rows[(rows.firstIndex { $0.id == first } ?? rows.startIndex)...]
+    /// Shows what is loaded. Earlier activity goes in once nothing moves the feed, and the text being read stays in its
+    /// place: SwiftUI gets the rows and the position of one of them in one update.
+    private func showLoaded() {
+        let loaded = loaded
+        guard layout.isDone || loaded.rows.isEmpty else { return }
+        guard shown.isBehind(loaded) else {
+            shown = loaded
+            stepsTellPlaces = false
+            return
+        }
+        guard place.isResting else {
+            shown = shown.withLater(of: loaded)
+            return
+        }
+        let next = shown.next(to: loaded)
+        let isInFirstRow = next.rows.first?.id == shown.rows.first?.id
+        staysAtEnd = !isReading || place.showsEnd(of: shown.rows.last?.id)
+        if staysAtEnd, isInFirstRow {
+            // A row that grows does not move the end. Rows above can, and leave the feed blank.
+            position.scrollTo(edge: .bottom)
+        } else if isInFirstRow, !stepsTellPlaces {
+            // They will have with the next update.
+            stepsTellPlaces = true
+            layout = Layout(number: layout.number + 1, updatesLeft: 1)
+            return
+        } else if let (line, anchor) = place.lineToKeep(from: shown.rows, to: next.rows, expanded: expanded) {
+            position = ScrollPosition(id: line.id, anchor: anchor)
+            positionLayout = line.layout
+        }
+        shown = next
+        stepsTellPlaces = false
+        layout = Layout(number: layout.number + 1)
     }
 
-    /// Lets the feed begin with what the conversation does, once nothing moves it. The text being read stays in its
-    /// place: SwiftUI gets the turns and the position of a row on the screen in one update.
-    private func showTop() {
-        guard shownTop != top, place.isResting || !isReading else { return }
-        shownTop = top
-        guard isReading else { return }
-        if place.showsEnd(of: model.timeline.rows.last?.id) {
-            // The user came back to the end. A row would hold the feed there while the end moves on.
+    /// Lets go of the feed once what went in is laid out.
+    private func finishLayout() {
+        if staysAtEnd {
             position.scrollTo(edge: .bottom)
-        } else if let row = place.rowOnScreen {
-            position = ScrollPosition(id: row.id, anchor: row.anchor)
-            heldRows = model.timeline.rows
+        } else if position.viewID != nil {
+            position = .leftByUser
         }
+        positionLayout = nil
+        showLoaded()
     }
 
     private var feed: some View {
-        let shown = isReading ? shownTop ?? top : top
+        let loaded = loaded
+        let shown = shown.rows.isEmpty ? loaded : shown
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if shown.hasEarlier {
-                    LoadEarlierButton(isLoading: model.isLoadingEarlier || shown != top) {
+                    LoadEarlierButton(isLoading: model.isLoadingEarlier || shown.isBehind(loaded)) {
                         Task { await model.loadEarlier() }
                     }
                     .frame(maxWidth: .infinity)
@@ -139,21 +179,23 @@ struct AgentThreadView: View {
                         message: String(localized: "Ask the agent to edit this project."))
                         .padding(.top, 40)
                 }
-                ForEach(rows(from: shown.row)) { row in
+                ForEach(shown.rows) { row in
                     AgentRowView(row: row, model: model, expanded: $expanded)
-                        .onGeometryChange(for: TranscriptPlace.Row.self) {
-                            .init(frame: $0.frame(in: .scrollView), first: shown.row)
+                        .tellsStepPlaces(to: stepsTellPlaces && row.id == shown.rows.first?.id ? place : nil)
+                        .onGeometryChange(for: TranscriptPlace.Row.self) { [number = layout.number] in
+                            .init(frame: $0.frame(in: .scrollView), layout: number)
                         } action: {
                             place.rows[row.id] = $0
                         }
                         .onDisappear { place.rows[row.id] = nil }
                 }
-                if let status = model.timeline.liveStatus {
+                if let status = shown.liveStatus {
                     LiveStatusRow(activity: status)
                 }
             }
             // Not always: scrolled to its end, the feed would go by the rows alone, without the room around them.
-            .scrollTargetLayout(isEnabled: isHeldByRow)
+            .scrollTargetLayout(isEnabled: position.viewID != nil && positionLayout == nil)
+            .positionedByStep(in: positionLayout)
             .frame(maxWidth: maxWidth)
             .padding(.horizontal, sizeClass == .regular ? 24 : 18)
             .padding(.top, 14)
@@ -169,15 +211,20 @@ struct AgentThreadView: View {
             // the following.
             follow.userScrolling(phase == .interacting || phase == .decelerating)
             place.isResting = phase == .idle
-            showTop()
+            if phase == .interacting {
+                staysAtEnd = false
+                // What comes in from now on waits for the finger, also while the first rows are laid out.
+                if self.shown.rows.isEmpty { self.shown = shown }
+            }
+            showLoaded()
         }
-        .onChange(of: top, initial: true) { showTop() }
-        .task(id: isHeldByRow) {
-            // Once the turns are laid out, the feed is the user's again, and shows what came in meanwhile.
-            guard isHeldByRow, (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
-            position = .leftByUser
+        .task(id: layout) {
+            // The next task starts with the next update.
+            guard !layout.isDone, (try? await Task.sleep(for: .milliseconds(20))) != nil else { return }
+            layout.updatesLeft -= 1
+            if layout.isDone { finishLayout() }
         }
-        .onScrollGeometryChange(for: CGFloat.self, of: \.containerSize.height) { place.height = $1 }
+        .onScrollGeometryChange(for: CGSize.self, of: \.containerSize) { place.size = $1 }
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             TranscriptFollow.distanceFromEnd(
                 contentHeight: geometry.contentSize.height, containerHeight: geometry.containerSize.height,

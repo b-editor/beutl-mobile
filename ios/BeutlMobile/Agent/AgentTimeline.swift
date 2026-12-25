@@ -93,6 +93,11 @@ enum AgentRow: Identifiable, Equatable, Sendable {
         var entries: [AgentEntry]
 
         var isRunning: Bool { duration == nil }
+
+        /// Whether its steps show: while the turn runs, and when the user opened it. Rows of no turn always do.
+        func isOpen(in expanded: Set<String>) -> Bool {
+            isRunning || expanded.contains(id) || id.hasPrefix("loose/")
+        }
     }
 
     struct AgentDivider: Equatable, Sendable {
@@ -211,8 +216,16 @@ struct AgentToolCall: Equatable, Sendable {
 }
 
 struct AgentToolGroup: Equatable, Sendable {
-    var id: String
+    var id: String { Self.id(startingWith: entries[0]) }
     var entries: [AgentEntry]
+
+    /// What says in `expanded` whether the group is open. Calls join it at its start when an earlier part of the turn
+    /// comes in, so that can be the ID it had when the user opened it.
+    func disclosureId(in expanded: Set<String>) -> String {
+        entries.lazy.map(Self.id).first(where: expanded.contains) ?? id
+    }
+
+    private static func id(startingWith entry: AgentEntry) -> String { "group/\(entry.id)" }
 
     var tools: [AgentToolCall] {
         entries.compactMap { if case .tool(let call) = $0 { call } else { nil } }
@@ -488,8 +501,9 @@ extension AgentTimeline {
         var tools: [String: (AgentToolCall, turn: String?)] = [:]
         var plans: [String: (AgentPlan, turn: String?)] = [:]
         var headers: [String: Header] = [:]
-        /// How long the earlier parts of a turn took, by "turn/segment", when the user wrote again while it ran.
-        var segmentDurations: [String: TimeInterval] = [:]
+        /// The earlier parts of a turn, by "turn/segment", when the user wrote again while it ran: how long each took,
+        /// and the time of the message that ended it.
+        var endedSegments: [String: (duration: TimeInterval, end: String)] = [:]
         var permissionTurns: [String: String?] = [:]
         var replyCandidates: [String: String] = [:]
         var permissions: [String: AgentPermissionRequest] = [:]
@@ -499,9 +513,9 @@ extension AgentTimeline {
         var phase: (turn: String?, activity: AgentActivity)?
         var model: String?
         var effort: String?
-        /// Rows counted per turn, so a row keeps its ID (and whether it is open) when older turns come in before it.
+        /// How many rows of a kind began at one time.
         var counters: [String: Int] = [:]
-        var currentTurn = "~"
+        var currentTime = ""
 
         init(surfaceCache: [String: AgentSurfaceFetchResult], surfaceErrors: Set<String>,
              localStates: [String: AgentSurfaceLocalState]) {
@@ -510,16 +524,20 @@ extension AgentTimeline {
             self.localStates = localStates
         }
 
+        /// The ID of a row whose event has none: the time of the event that begins it. So the row keeps its ID (and
+        /// whether it is open) when earlier events come in, and when the turn is read again: the desktop keeps that
+        /// time as it joins the pieces of a thought or a message.
         mutating func nextId(_ kind: String) -> String {
-            counters[currentTurn, default: 0] += 1
-            return "\(kind)/\(currentTurn)/\(counters[currentTurn]!)"
+            let id = "\(kind)/\(currentTime)"
+            counters[id, default: 0] += 1
+            return counters[id] == 1 ? id : "\(id)/\(counters[id]!)"
         }
 
         // swiftlint:disable:next cyclomatic_complexity function_body_length
         mutating func apply(_ entry: RemoteTimelineEntry) {
             let event = entry.event
             let turn = event.turnId
-            currentTurn = turn ?? currentTurn
+            currentTime = event.timestamp
             let time = ProjectRow.parseDate(event.timestamp)
             // A thought ends when anything else of its turn comes.
             if case .reasoningDelta = event {} else { finishReasoning(turn, at: time) }
@@ -537,7 +555,7 @@ extension AgentTimeline {
                     if previous.duration == nil, let start = previous.startedAt, let time {
                         duration = time.timeIntervalSince(start)
                     }
-                    segmentDurations["\(turn)/\(previous.segment)"] = duration
+                    endedSegments["\(turn)/\(previous.segment)"] = (duration, message.timestamp)
                     segment = previous.segment + 1
                 }
                 items.append(.user(AgentRow.AgentUserMessage(
@@ -835,9 +853,9 @@ extension AgentTimeline {
         }
 
         /// A turn whose start is not held (a page of history that starts inside it) gets its section where its
-        /// first held event is, so its work folds as a whole turn's does. The section keeps the ID a whole turn's
-        /// first section has, so it stays one section, folded or open as it was, once the page holding the start
-        /// comes in. A page that starts at `turnStarted` has left out the user message before it, so it is cut too.
+        /// first held event is, so its work folds as a whole turn's does. The section's ID says what ends it, so it
+        /// stays one section, folded or open as it was, once the page holding the start comes in. A page that starts
+        /// at `turnStarted` has left out the user message before it, so it is cut too.
         mutating func startCutTurn(_ turn: String, at event: AgentTimelineEvent) {
             if case .userMessage = event { return }
             guard headers[turn] == nil else { return }
@@ -979,11 +997,10 @@ extension AgentTimeline {
             for item in items {
                 switch item {
                 case .header(let turn, let segment):
-                    let header = headers[turn]
+                    let header = headers[turn], ended = endedSegments["\(turn)/\(segment)"]
                     rows.append(.work(AgentRow.AgentWorkSection(
-                        id: "work/\(turn)/\(segment)", startedAt: header?.startedAt,
-                        duration: header?.segment == segment ? header?.duration : segmentDurations["\(turn)/\(segment)"] ?? 0,
-                        entries: [])))
+                        id: "work/\(turn)" + (ended.map { "/\($0.end)" } ?? ""), startedAt: header?.startedAt,
+                        duration: ended?.duration ?? header?.duration, entries: [])))
                     latest[turn] = rows.count - 1
                 case .user(let message, let turn):
                     if let turn { latest[turn] = nil }
@@ -1065,8 +1082,7 @@ extension AgentTimeline {
                 // Thoughts before and after the calls stay outside the group.
                 result.append(contentsOf: entries[index..<first])
                 if first < last {
-                    let run = Array(entries[first...last])
-                    result.append(.toolGroup(AgentToolGroup(id: "group/\(run[0].id)", entries: run)))
+                    result.append(.toolGroup(AgentToolGroup(entries: Array(entries[first...last]))))
                 } else if first == last {
                     result.append(entries[first])
                 }
