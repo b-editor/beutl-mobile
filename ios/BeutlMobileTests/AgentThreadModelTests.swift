@@ -653,6 +653,25 @@ struct AgentThreadModelTests {
         #expect(await source.historyRequests.count == 2)
     }
 
+    @Test func goingBackPastTheTurnsHeldSaysWhenTheOnesBeforeThemDoNotLoad() async {
+        let source = source(Self.turns(40))
+        let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source,
+                                     resyncRetryDelay: .milliseconds(1))
+        let task = await start(model) { model.transcript.hasHistory }
+        defer { task.cancel() }
+
+        await source.setHistoryError(RemoteRPCError(code: RemoteErrorCodes.internalError, message: "Disk error."))
+        await source.rewind(to: "t30", projectId: Self.project, threadId: Self.thread)
+        await waitUntil { model.loadState == .failed("Disk error.") }
+        // The empty screen has its own Try Again.
+        #expect(model.liveError == nil)
+
+        await source.setHistoryError(nil)
+        await model.retry()
+        #expect(model.loadState == .loaded)
+        #expect(model.transcript.turns.map(\.id) == (20...29).map { "t\($0)" })
+    }
+
     @Test func goingBackToTheFirstMessageLeavesAnEmptyConversation() async {
         let source = source(Self.turns(2))
         let model = AgentThreadModel(projectId: Self.project, threadId: Self.thread, source: source)

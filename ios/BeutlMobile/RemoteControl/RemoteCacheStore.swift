@@ -150,7 +150,7 @@ actor RemoteCacheStore {
         if let latest {
             var transcript = Self.turns(latest, entry.live)
             transcript.rewind(to: turnId)
-            if !transcript.turns.isEmpty { entry.pages[pageKey(nil)] = Self.page(latest, with: transcript) }
+            entry.pages[pageKey(nil)] = Self.page(latest, with: transcript)
         }
         entry.live = []
         store(entry, host: host, projectId: projectId, threadId: threadId)

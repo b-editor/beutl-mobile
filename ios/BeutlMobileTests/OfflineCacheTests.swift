@@ -66,7 +66,7 @@ struct RemoteCacheStoreTests {
         let root = temporaryCacheRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = RemoteCacheStore(root: root)
-        let turns = (1...4).map { index in
+        let turns = (1...5).map { index in
             FakeTurn(threadId: "th", turnId: "t\(index)", at: Date(timeIntervalSince1970: 1_800_000_000))
                 .user("q\(index)").completed()
         }
@@ -88,9 +88,12 @@ struct RemoteCacheStoreTests {
             #expect(await store.loadHistory(before: 3, host: "host", projectId: "p", threadId: "th") == nil)
         }
 
-        // Further back than the newest page.
+        // Further back than the newest page: only what comes next is left.
         await store.rewind(to: "t1", host: "host", projectId: "p", threadId: "th")
-        #expect(await store.loadHistory(before: nil, host: "host", projectId: "p", threadId: "th") == nil)
+        await store.recordLive(
+            RemoteThreadEvents(threadId: "th", events: entries(turns[4])), host: "host", projectId: "p", threadId: "th")
+        #expect(await store.loadHistory(before: nil, host: "host", projectId: "p", threadId: "th")?.events
+            == entries(turns[4]))
     }
 
     @Test func appliesProjectChangesAndUpdatesThreadLists() async {

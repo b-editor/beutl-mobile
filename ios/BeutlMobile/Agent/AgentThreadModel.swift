@@ -450,6 +450,7 @@ final class AgentThreadModel {
     private func resync(generation: Int) async {
         let older = transcript.turns.compactMap(\.turnId).filter { !live.contains($0) }
         let held = Set(transcript.hasHistory ? older : Array(older.prefix(1)))
+        var failure: (any Error)?
         for attempt in 0..<3 {
             if attempt > 0 {
                 // A failed catch-up is tried again; the turns held stay on screen meanwhile.
@@ -475,6 +476,7 @@ final class AgentThreadModel {
             } catch is CancellationError {
                 return
             } catch {
+                failure = error
                 continue
             }
             guard generation == self.generation else { return }
@@ -488,6 +490,11 @@ final class AgentThreadModel {
             return
         }
         guard generation == self.generation else { return }
+        // Nothing is on the screen, as after a rewind past every turn that was held.
+        if loadState == .loading, let failure {
+            loadState = .failed(AgentActionError.message(failure))
+            return
+        }
         liveError = String(localized: "Some earlier activity could not be loaded.")
         canRetryCatchUp = true
     }
