@@ -86,6 +86,8 @@ actor StubPreviewSource: PreviewSource {
     var pauseErrors: [any Error] = []
     /// Thrown by the next `preview/setQuality` calls, in order.
     var qualityErrors: [any Error] = []
+    /// False for a desktop older than `reduced`, which then never gets a request for it.
+    private var hasReducedQuality = true
     /// Thrown by the next `timeline/subscribe` calls, in order.
     var timelineErrors: [any Error] = []
     /// The TURN configuration for the next relayed attempts; standard STUN when nil.
@@ -131,6 +133,8 @@ actor StubPreviewSource: PreviewSource {
     func setPauseErrors(_ errors: [any Error]) { pauseErrors = errors }
 
     func setQualityErrors(_ errors: [any Error]) { qualityErrors = errors }
+
+    func setHasReducedQuality(_ has: Bool) { hasReducedQuality = has }
 
     func setTimelineErrors(_ errors: [any Error]) { timelineErrors = errors }
 
@@ -221,6 +225,7 @@ actor StubPreviewSource: PreviewSource {
     }
 
     func setQuality(projectId: String, mode: RemotePreviewQuality) async throws {
+        guard mode != .reduced || hasReducedQuality else { throw RemoteReducedQualityUnsupportedError() }
         // As RemoteSession does: cancelling the task ends the wait for the answer.
         await withTaskCancellationHandler {
             await record(.setQuality(mode), method: RemotePlaybackMethods.setQuality)
@@ -537,7 +542,7 @@ struct PreviewModelTests {
 
         // The agent finished while the stream ran.
         model.agentWorks = false
-        try await waitUntil("full quality") { await self.qualities() == [.background, .full] }
+        try await waitUntil("the reduced quality") { await self.qualities() == [.background, .reduced] }
 
         // A reconnect is a new desktop-side stream: it is asked again for what is shown now.
         source.peers.last?.emit(.state(.failed))
@@ -545,7 +550,7 @@ struct PreviewModelTests {
         try await waitUntil("the quality after the new offer") {
             await self.qualities().count == 3
         }
-        #expect(await self.qualities() == [.background, .full, .full])
+        #expect(await self.qualities() == [.background, .reduced, .reduced])
     }
 
     @Test func sendsTheQualityThatWasAskedForWhileTheOfferWasOutAndSkipsRepeats() async throws {
@@ -563,29 +568,51 @@ struct PreviewModelTests {
         #expect(await self.qualities() == [.full])
 
         model.setDataUse(.saving)
-        try await waitUntil("background quality") { await self.qualities() == [.full, .background] }
+        try await waitUntil("the reduced quality") { await self.qualities() == [.full, .reduced] }
+        // Automatic saves data on this network as well.
         model.isMetered = true
-        try await Task.sleep(for: .milliseconds(30))
-        #expect(await self.qualities() == [.full, .background])
-
         model.setDataUse(.automatic)
-        try await waitUntil("full quality again") { await self.qualities() == [.full, .background, .full] }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await self.qualities() == [.full, .reduced])
+
+        model.isMetered = false
+        try await waitUntil("full quality again") { await self.qualities() == [.full, .reduced, .full] }
         #expect(model.requestedQuality == .full)
     }
 
     @Test(arguments: [
-        // On a mobile network a paused picture costs less while the agent changes it.
+        // On a mobile network, and less still while only the agent changes the picture.
+        (.automatic, isMetered: true, agentWorks: false, isPlaying: true, .reduced),
+        (.automatic, isMetered: true, agentWorks: false, isPlaying: false, .reduced),
+        (.automatic, isMetered: true, agentWorks: true, isPlaying: true, .reduced),
         (.automatic, isMetered: true, agentWorks: true, isPlaying: false, .background),
-        (.automatic, isMetered: true, agentWorks: true, isPlaying: true, .full),
-        (.automatic, isMetered: true, agentWorks: false, isPlaying: false, .full),
+        (.automatic, isMetered: false, agentWorks: false, isPlaying: true, .full),
         (.automatic, isMetered: false, agentWorks: true, isPlaying: false, .full),
+        (.full, isMetered: true, agentWorks: false, isPlaying: true, .full),
         (.full, isMetered: true, agentWorks: true, isPlaying: false, .full),
-        (.saving, isMetered: false, agentWorks: false, isPlaying: true, .background),
+        // On every network.
+        (.saving, isMetered: false, agentWorks: false, isPlaying: true, .reduced),
+        (.saving, isMetered: false, agentWorks: false, isPlaying: false, .reduced),
+        (.saving, isMetered: false, agentWorks: true, isPlaying: false, .background),
     ] as [(PreviewDataUse, isMetered: Bool, agentWorks: Bool, isPlaying: Bool, RemotePreviewQuality)])
     func picksTheQuality(
         use: PreviewDataUse, isMetered: Bool, agentWorks: Bool, isPlaying: Bool, expected: RemotePreviewQuality
     ) {
-        #expect(use.quality(isMetered: isMetered, agentWorks: agentWorks, isPlaying: isPlaying) == expected)
+        #expect(use.quality(isMetered: isMetered, agentWorks: agentWorks, isPlaying: isPlaying, hasReduced: true)
+            == expected)
+    }
+
+    @Test(arguments: [
+        (.automatic, isMetered: true, agentWorks: false, isPlaying: true, .full),
+        (.automatic, isMetered: true, agentWorks: true, isPlaying: false, .background),
+        (.full, isMetered: true, agentWorks: false, isPlaying: true, .full),
+        (.saving, isMetered: false, agentWorks: false, isPlaying: true, .background),
+    ] as [(PreviewDataUse, isMetered: Bool, agentWorks: Bool, isPlaying: Bool, RemotePreviewQuality)])
+    func picksTheQualityOfAnOlderDesktop(
+        use: PreviewDataUse, isMetered: Bool, agentWorks: Bool, isPlaying: Bool, expected: RemotePreviewQuality
+    ) {
+        #expect(use.quality(isMetered: isMetered, agentWorks: agentWorks, isPlaying: isPlaying, hasReduced: false)
+            == expected)
     }
 
     @Test func playingRaisesTheQualityBeforeTheSceneStartsAndPausingLowersItAgain() async throws {
@@ -597,7 +624,7 @@ struct PreviewModelTests {
         try await waitUntil("background quality") { await self.qualities() == [.background] }
 
         await model.togglePlay()
-        #expect(await playbackCalls() == [.setQuality(.background), .setQuality(.full), .play])
+        #expect(await playbackCalls() == [.setQuality(.background), .setQuality(.reduced), .play])
 
         await model.togglePlay()
         try await waitUntil("background quality again") { await self.qualities().count == 3 }
@@ -615,18 +642,18 @@ struct PreviewModelTests {
         model.isMetered = true
         let task = try await start(model)
         defer { task.cancel() }
-        try await waitUntil("full quality") { await self.qualities() == [.full] }
+        try await waitUntil("the reduced quality") { await self.qualities() == [.reduced] }
         await source.hold(RemotePlaybackMethods.setQuality)
         model.agentWorks = true
-        try await waitUntil("the lower quality's request") { await self.qualities() == [.full, .background] }
+        try await waitUntil("the lower quality's request") { await self.qualities() == [.reduced, .background] }
 
-        // The desktop's last answer was for full quality, which it is about to leave.
+        // The desktop's last answer was for the quality with sound, which it is about to leave.
         let playing = Task { await model.togglePlay() }
         try await Task.sleep(for: .milliseconds(20))
         await source.release(RemotePlaybackMethods.setQuality)
         await playing.value
         #expect(await playbackCalls()
-            == [.setQuality(.full), .setQuality(.background), .setQuality(.full), .play])
+            == [.setQuality(.reduced), .setQuality(.background), .setQuality(.reduced), .play])
     }
 
     @Test func playingStartsNothingWhileTheQualityCannotBeRaised() async throws {
@@ -642,19 +669,21 @@ struct PreviewModelTests {
         await source.setQualityErrors([late])
         await model.togglePlay()
         #expect(model.actionError == late.errorDescription)
-        try await waitUntil("background quality again") { await self.qualities() == [.background, .full, .background] }
+        try await waitUntil("background quality again") {
+            await self.qualities() == [.background, .reduced, .background]
+        }
         #expect(await !playbackCalls().contains(.play))
 
         await model.togglePlay()
         #expect(model.actionError == nil)
-        #expect(await playbackCalls().suffix(2) == [.setQuality(.full), .play])
+        #expect(await playbackCalls().suffix(2) == [.setQuality(.reduced), .play])
     }
 
     @Test func leavingDropsAQualityRequestStillOnItsWay() async throws {
         let model = makeModel()
         model.isMetered = true
         let task = try await start(model)
-        try await waitUntil("full quality") { await self.qualities() == [.full] }
+        try await waitUntil("the reduced quality") { await self.qualities() == [.reduced] }
         await source.hold(RemotePlaybackMethods.setQuality)
         model.agentWorks = true
         try await waitUntil("the lower quality's request") { await source.isWaiting(RemotePlaybackMethods.setQuality) }
@@ -677,7 +706,88 @@ struct PreviewModelTests {
 
         await model.togglePlay()
         #expect(model.actionError == "No.")
-        try await waitUntil("background quality again") { await self.qualities() == [.background, .full, .background] }
+        try await waitUntil("background quality again") {
+            await self.qualities() == [.background, .reduced, .background]
+        }
+    }
+
+    @Test func leavingWiFiWhilePlayingSavesDataWithoutStoppingTheScene() async throws {
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+        try await waitUntil("full quality") { await self.qualities() == [.full] }
+        await model.togglePlay()
+
+        model.isMetered = true
+        try await waitUntil("the reduced quality") { await self.qualities() == [.full, .reduced] }
+        #expect(await playbackCalls() == [.setQuality(.full), .play, .setQuality(.reduced)])
+        #expect(model.isPlaying)
+    }
+
+    @Test func pausingAndPlayingOnAMobileNetworkKeepOneQuality() async throws {
+        let model = makeModel()
+        model.isMetered = true
+        let task = try await start(model)
+        defer { task.cancel() }
+        try await waitUntil("the reduced quality") { await self.qualities() == [.reduced] }
+
+        // Playing need not wait for a switch, and dragging the playhead in between saves data too.
+        await model.togglePlay()
+        await model.togglePlay()
+        await model.togglePlay()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await playbackCalls() == [.setQuality(.reduced), .play, .pause, .play])
+    }
+
+    // MARK: Desktops without the reduced quality
+
+    @Test func anOlderDesktopPlaysAtFullQualityOnAMobileNetwork() async throws {
+        await source.setHasReducedQuality(false)
+        let model = makeModel()
+        model.isMetered = true
+        model.agentWorks = true
+        let task = try await start(model)
+        defer { task.cancel() }
+        try await waitUntil("background quality") { await self.qualities() == [.background] }
+
+        // The phone finds out only now, and the scene still waits for the quality with sound.
+        await model.togglePlay()
+        #expect(await playbackCalls() == [.setQuality(.background), .setQuality(.full), .play])
+        #expect(model.actionError == nil)
+        #expect(!model.isSilent)
+    }
+
+    @Test func anOlderDesktopSavesDataWithoutTheSound() async throws {
+        await source.setHasReducedQuality(false)
+        settings.dataUse = .saving
+        let model = makeModel()
+        let task = try await start(model)
+        defer { task.cancel() }
+        try await waitUntil("background quality") { await self.qualities() == [.background] }
+        #expect(model.lacksSound)
+        #expect(model.isSilent)
+
+        await model.togglePlay()
+        #expect(await playbackCalls() == [.setQuality(.background), .play])
+
+        model.setDataUse(.full)
+        #expect(!model.isSilent)
+        #expect(source.peers.last?.isMuted == false)
+    }
+
+    @Test func anUpdatedDesktopIsAskedForTheReducedQualityAgain() async throws {
+        await source.setHasReducedQuality(false)
+        let model = makeModel()
+        model.isMetered = true
+        let task = try await start(model)
+        defer { task.cancel() }
+        try await waitUntil("full quality") { await self.qualities() == [.full] }
+
+        // The desktop came back as a newer build.
+        await source.setHasReducedQuality(true)
+        await source.send(.resync)
+        try await waitUntil("the reduced quality") { await self.qualities() == [.full, .reduced] }
+        #expect(model.hasReducedQuality)
     }
 
     // MARK: Sound
@@ -696,17 +806,14 @@ struct PreviewModelTests {
         #expect(source.peers.last?.isMuted == true)
     }
 
-    @Test func savingDataIsSilentOnThePhoneToo() async throws {
+    @Test func savingDataKeepsTheSound() async throws {
         let model = makeModel()
         let task = try await start(model)
         defer { task.cancel() }
 
-        // The button shows no sound at once, also while the desktop still sends it.
         model.setDataUse(.saving)
-        #expect(model.isSilent)
-        #expect(source.peers.last?.isMuted == true)
-
-        model.setDataUse(.automatic)
+        try await waitUntil("the reduced quality") { await self.qualities().last == .reduced }
+        #expect(!model.lacksSound)
         #expect(!model.isSilent)
         #expect(source.peers.last?.isMuted == false)
     }

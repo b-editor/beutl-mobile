@@ -20,7 +20,8 @@ struct RemotePreviewSourceTests {
             key: identity.publicKey, configuration: configuration, socketFactory: relay.factory, sleep: sleeps.sleep)
         await relayClient.setActive(true)
         var options = RemoteClientOptions(
-            info: RemotePeerInfo(name: "Beutl for iOS", version: "0.1.0"), capabilities: ["projects", "playback", "timeline"])
+            info: RemotePeerInfo(name: "Beutl for iOS", version: "0.1.0"),
+            capabilities: ["projects", "playback", "playback.reduced", "timeline"])
         options.handshakeTimeout = .seconds(300)
         let connection = RemoteHostConnection(
             relay: relayClient, identity: identity, hostFingerprint: await host.publicKey.fingerprint,
@@ -90,6 +91,23 @@ struct RemotePreviewSourceTests {
         #expect(close["params"]?["projectId"] == .string("p"))
         await host.respond(to: close, result: .null)
         await closed
+
+        await connection.stop()
+        await relayClient.setActive(false)
+    }
+
+    @Test func aDesktopWithoutTheReducedQualityIsOnlyAskedForTheOthers() async throws {
+        let (relayClient, connection) = try await connect()
+        let source = RemotePreviewSource(connection: connection)
+        await #expect(throws: RemoteReducedQualityUnsupportedError.self) {
+            try await source.setQuality(projectId: "p", mode: .reduced)
+        }
+
+        async let changed: Void = source.setQuality(projectId: "p", mode: .full)
+        let request = try await next(host.received)
+        #expect(request["params"]?["mode"] == .string("full"))
+        await host.respond(to: request, result: .null)
+        try await changed
 
         await connection.stop()
         await relayClient.setActive(false)

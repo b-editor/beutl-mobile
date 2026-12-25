@@ -441,15 +441,20 @@ Implementation: [`PreviewView`](../ios/BeutlMobile/Preview/PreviewView.swift).
   screen, and it is kept for every project and launch.
 - **Data Use**, in the resolution menu, is kept the same way:
 
-| Choice | Stream quality (`preview/setQuality`) |
-| --- | --- |
-| Automatic | `full`; `background` on a mobile network, a Personal Hotspot or in Low Data Mode, while an agent works and the scene is paused |
-| Always Full Quality | `full` |
-| Always Save Data | `background`: 4 frames a second, no sound; mute is dimmed |
+| Choice | Stream quality (`preview/setQuality`) | Paused while an agent works |
+| --- | --- | --- |
+| Automatic on a mobile network, a Personal Hotspot or in Low Data Mode | `reduced` | `background` |
+| Automatic on any other network | `full` | `full` |
+| Always Full Quality | `full` | `full` |
+| Always Save Data | `reduced` | `background` |
 
-- The desktop codes a paused picture until it is sharp and then sends nothing until it changes. So a lower quality
-  saves data only while an agent changes the picture, and Automatic lowers it only then.
-- Play raises the quality before the scene starts, so its sound is there from the first frame.
+- `full` takes up to 60 MB a minute while playing. `reduced` takes up to 16 MB, for 15 frames a second up to 1280
+  pixels with sound. `background` takes up to 2 MB, for 4 small frames a second without sound.
+- Play raises `background` to `reduced` before the scene starts, so its sound is there from the first frame.
+- A paused scene keeps `reduced`: dragging the playhead takes as much data as playing, and playing need not wait for a
+  switch.
+- A desktop without the `playback.reduced` capability is asked for `full` in its place with Automatic, and for
+  `background` with Always Save Data. That one has no sound, so mute is dimmed.
 
 #### Marking a frame
 

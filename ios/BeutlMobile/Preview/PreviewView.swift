@@ -403,7 +403,7 @@ struct PreviewTransport: View {
     }
 }
 
-/// Turns the preview's sound off and on. ``PreviewDataUse/saving`` leaves the sound out, so there it only shows that.
+/// Turns the preview's sound off and on. While the stream has none, it only shows that.
 struct PreviewMuteButton: View {
     let model: PreviewModel
     /// The side of the button's square; nil for the toolbar's own size.
@@ -418,7 +418,7 @@ struct PreviewMuteButton: View {
                 .frame(width: size, height: size)
                 .contentShape(.rect)
         }
-        .disabled(model.dataUse == .saving)
+        .disabled(model.lacksSound)
         .accessibilityLabel(model.isSilent ? "Unmute" : "Mute")
     }
 }
@@ -476,9 +476,9 @@ struct PreviewResolutionMenu: View {
 
     static func detail(_ use: PreviewDataUse) -> String {
         switch use {
-        case .automatic: String(localized: "Less on mobile networks while the agent works")
+        case .automatic: String(localized: "Less on mobile networks")
         case .full: String(localized: "Up to 60 MB a minute while playing")
-        case .saving: String(localized: "4 frames a second, no sound")
+        case .saving: String(localized: "Up to 16 MB a minute while playing")
         }
     }
 }

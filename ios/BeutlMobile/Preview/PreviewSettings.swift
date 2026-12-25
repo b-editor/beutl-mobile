@@ -4,26 +4,27 @@ import Observation
 
 /// How much data the preview may use, chosen in its resolution menu.
 enum PreviewDataUse: String, CaseIterable, Sendable {
-    /// Full quality, but less on a mobile network while only the agent changes the picture.
+    /// Saves data on a mobile network, and only there.
     case automatic
     case full
     case saving
 
     /// The quality to ask the desktop for.
     ///
-    /// The desktop codes a paused picture until it is sharp and then sends nothing until it changes, so a lower
-    /// quality saves data only while an agent changes the picture. Playing keeps `full`: `background` has no sound
-    /// and 4 frames a second.
+    /// Saving data takes `reduced`: less than a third of the data, with sound. It stays while the scene is paused,
+    /// since dragging the playhead takes as much data as playing. While only an agent changes the picture,
+    /// `background` is enough: 4 small pictures a second, without sound.
     ///
     /// - Parameters:
     ///   - isMetered: The phone is on a mobile network, a Personal Hotspot, or a network in Low Data Mode.
     ///   - agentWorks: An agent works on the project, or waits for an approval in the middle of its work.
-    func quality(isMetered: Bool, agentWorks: Bool, isPlaying: Bool) -> RemotePreviewQuality {
-        switch self {
-        case .full: .full
-        case .saving: .background
-        case .automatic: isMetered && agentWorks && !isPlaying ? .background : .full
-        }
+    ///   - hasReduced: The desktop has `reduced`. With an older one Automatic plays at `full`, and Always Save Data
+    ///     at `background`.
+    func quality(isMetered: Bool, agentWorks: Bool, isPlaying: Bool, hasReduced: Bool) -> RemotePreviewQuality {
+        guard self == .saving || self == .automatic && isMetered else { return .full }
+        if agentWorks && !isPlaying { return .background }
+        if hasReduced { return .reduced }
+        return self == .saving ? .background : .full
     }
 }
 

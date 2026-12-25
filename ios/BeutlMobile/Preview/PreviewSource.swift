@@ -4,6 +4,8 @@ import UIKit
 /// The `playback` and `preview` methods (b-editor/beutl `docs/remote-control/README.md`, "Playback").
 enum RemotePlaybackMethods {
     static let capability = "playback"
+    /// ``RemotePreviewQuality/reduced`` for ``setQuality``.
+    static let reducedCapability = "playback.reduced"
     static let state = "playback/state"
     static let play = "playback/play"
     static let pause = "playback/pause"
@@ -42,6 +44,9 @@ struct RemotePlaybackUnsupportedError: LocalizedError, Equatable, Sendable {
     }
 }
 
+/// The desktop's Beutl cannot stream at ``RemotePreviewQuality/reduced``; it is older than this app.
+struct RemoteReducedQualityUnsupportedError: Error, Equatable, Sendable {}
+
 /// The ICE servers the phone's peer connection uses, and that its offer asks the desktop to use. STUN finds most
 /// paths; on the same network none are needed.
 enum PreviewIceServers {
@@ -75,7 +80,7 @@ protocol PreviewSource: Sendable {
     func offer(_ params: RemotePreviewOfferParams) async throws
     /// `preview/candidate`: one of the phone's ICE candidates.
     func candidate(_ params: RemotePreviewCandidateParams) async throws
-    /// `preview/setQuality`.
+    /// `preview/setQuality`. Throws ``RemoteReducedQualityUnsupportedError`` for `reduced` on a desktop without it.
     func setQuality(projectId: String, mode: RemotePreviewQuality) async throws
     /// `preview/close`: ends the stream and keeps the playhead. Never throws: the screen is going away.
     func close(projectId: String) async
