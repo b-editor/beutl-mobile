@@ -759,16 +759,22 @@ struct PreviewModelTests {
 
     @Test func anOlderDesktopSavesDataWithoutTheSound() async throws {
         await source.setHasReducedQuality(false)
-        settings.dataUse = .saving
         let model = makeModel()
         let task = try await start(model)
         defer { task.cancel() }
-        try await waitUntil("background quality") { await self.qualities() == [.background] }
+        try await waitUntil("full quality") { await self.qualities() == [.full] }
+
+        // The button shows no sound at once, also while the desktop still sends it.
+        await source.hold(RemotePlaybackMethods.setQuality)
+        model.setDataUse(.saving)
+        try await waitUntil("background quality") { await self.qualities() == [.full, .background] }
         #expect(model.lacksSound)
         #expect(model.isSilent)
+        #expect(source.peers.last?.isMuted == true)
+        await source.release(RemotePlaybackMethods.setQuality)
 
         await model.togglePlay()
-        #expect(await playbackCalls() == [.setQuality(.background), .play])
+        #expect(await playbackCalls() == [.setQuality(.full), .setQuality(.background), .play])
 
         model.setDataUse(.full)
         #expect(!model.isSilent)
