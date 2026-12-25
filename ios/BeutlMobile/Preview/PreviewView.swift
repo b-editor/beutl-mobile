@@ -319,10 +319,13 @@ struct PreviewTransport: View {
         .disabled(model.playback == nil)
     }
 
-    @ViewBuilder
+    /// A stack even when it is empty: a frame around no view takes no room, and the playback buttons would move to
+    /// the leading edge.
     private var leading: some View {
-        if showsResolution {
-            PreviewResolutionMenu(model: model)
+        HStack {
+            if showsResolution {
+                PreviewResolutionMenu(model: model)
+            }
         }
     }
 
