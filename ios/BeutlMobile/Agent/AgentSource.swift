@@ -137,6 +137,8 @@ enum AgentThreadUpdate: Sendable, Equatable {
     case subscribed(RemoteThreadSubscribed)
     /// A `threads/event` notification for the thread.
     case events(RemoteThreadEvents)
+    /// `threads/rewound`: the desktop went back to before a turn. It is gone, with every later one.
+    case rewound(RemoteThreadRewound)
     /// The desktop started a new session and forgot this phone's subscription; the source has subscribed again.
     /// Fetch the history again and replace the turns it returns.
     case resync

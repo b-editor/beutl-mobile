@@ -58,7 +58,7 @@ final class RemoteControlClient: RemoteControlStatus {
             RemoteProjectMethods.capability, RemoteThreadMethods.capability, RemoteThreadMethods.writeCapability,
             RemoteThreadMethods.surfaceCapability, RemoteThreadMethods.frameCapability, RemoteProjectCreateMethods.capability,
             RemoteMaterialMethods.capability, RemoteExportMethods.capability,
-            RemoteThreadMethods.filesCapability,
+            RemoteThreadMethods.filesCapability, RemoteThreadMethods.rewindCapability,
             RemoteHostedRepositoryMethods.capability,
             RemoteFileMethods.capability,
             RemotePlaybackMethods.capability, RemotePlaybackMethods.reducedCapability, RemoteTimelineMethods.capability,
