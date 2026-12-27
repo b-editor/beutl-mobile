@@ -53,18 +53,14 @@ enum FakeData {
     ]}
     """#
 
+    /// The desktop that is online.
+    static let peers = [
+        RelayPeer(role: .host, key: "k1", fingerprint: studio, name: "Studio Mac", platform: "macOS 26.2", version: "1.3.0"),
+    ]
+
+    /// The account and desktops of the launch arguments' ``scenario``.
     @MainActor
     static func make() -> (AccountSession, HostDirectory) {
-        let store = InMemorySecureStore()
-        if scenario != "signed-out" {
-            try? ProofKey.create(useSecureEnclave: false).save(to: store)
-            try? TokenStore(store: store).save(
-                Credentials(accessToken: "fake", refreshToken: "fake", expiresAt: .distantFuture))
-        }
-        let account = AccountSession(transport: FakeTransport(), store: store)
-        let peers = [
-            RelayPeer(role: .host, key: "k1", fingerprint: studio, name: "Studio Mac", platform: "macOS 26.2", version: "1.3.0"),
-        ]
         let status = FakeRemoteControlStatus(
             onlinePeers: peers, deviceFingerprint: phone, projects: FakeProjectListSource.sample(),
             agent: FakeAgentSource.sample(
@@ -78,6 +74,20 @@ enum FakeData {
         case "offline": status.onlinePeers = []
         default: break
         }
+        return make(status: status, isSignedIn: scenario != "signed-out")
+    }
+
+    /// An account of its own with the made-up desktops, over `status`. The Keychain, Beutl Web and the desktop the user
+    /// picked are left alone.
+    @MainActor
+    static func make(status: FakeRemoteControlStatus, isSignedIn: Bool = true) -> (AccountSession, HostDirectory) {
+        let store = InMemorySecureStore()
+        if isSignedIn {
+            try? ProofKey.create(useSecureEnclave: false).save(to: store)
+            try? TokenStore(store: store).save(
+                Credentials(accessToken: "fake", refreshToken: "fake", expiresAt: .distantFuture))
+        }
+        let account = AccountSession(transport: FakeTransport(), store: store)
         let selection = HostSelectionStore(defaults: UserDefaults(suiteName: "BeutlFakeData") ?? .standard)
         selection.remembered = studio
         return (account, HostDirectory(account: account, status: status, selection: selection))
@@ -89,7 +99,7 @@ enum FakeData {
             let body: String
             switch path {
             case "/api/v3/remote/devices": body = FakeData.devicesJSON
-            case "/api/v3/user": body = #"{"id":"u","name":"yuto","displayName":"Yuto"}"#
+            case "/api/v3/user": body = #"{"id":"u","name":"demo","displayName":"Demo"}"#
             default: body = "{}"
             }
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!

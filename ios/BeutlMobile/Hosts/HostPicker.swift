@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// The current desktop at the top of the project list. One tap opens the account's desktops to switch, refresh them or
-/// sign out.
+/// The current desktop at the top of the project list. One tap opens the account's desktops to switch or refresh them,
+/// and what the user can do with the account: sign out, read the privacy policy or delete it on Beutl Web. In the demo
+/// it leaves that instead.
 struct HostPicker: View {
     @Environment(HostDirectory.self) private var directory
     @Environment(AccountSession.self) private var account
+    @Environment(DemoMode.self) private var demo: DemoMode?
 
     var body: some View {
         Menu {
@@ -31,8 +33,18 @@ struct HostPicker: View {
                 Button("Refresh", systemImage: "arrow.clockwise") {
                     Task { await directory.refresh() }
                 }
-                Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                    account.signOut()
+                Link(destination: account.server.privacyPolicyPage) {
+                    Label("Privacy Policy", systemImage: "hand.raised")
+                }
+                if let demo, demo.isActive {
+                    Button("Leave Demo", systemImage: "rectangle.portrait.and.arrow.right") { demo.end() }
+                } else {
+                    Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                        account.signOut()
+                    }
+                    Link(destination: account.server.accountDeletionPage) {
+                        Label("Delete Account on Beutl Web", systemImage: "person.crop.circle.badge.xmark")
+                    }
                 }
             } header: {
                 if let profile = account.profile {

@@ -118,6 +118,17 @@ The TestFlight workflow reads these repository secrets, which a maintainer sets 
 
 For example, `base64 -i distribution.p12 | pbcopy` copies a file in the form these secrets expect.
 
+## App Review
+
+What Apple's review needs from the app, for the App Store and for Notarization alike:
+
+- **Demo:** "Try the Demo" on the sign-in screen opens every screen without an account or a desktop
+  ([`ios/BeutlMobile/Demo/`](ios/BeutlMobile/Demo)). Apple accepts a demo in place of a demo account only with its prior
+  approval, so ask for that before the first submission, and point to the button in the review notes.
+- **Privacy manifest:** [`PrivacyInfo.xcprivacy`](ios/BeutlMobile/PrivacyInfo.xcprivacy) lists the data the app
+  collects and why it calls Apple's required reason APIs. Keep it and the App Privacy answers in App Store Connect the
+  same.
+
 ## License
 
 [MIT](LICENSE), like Beutl.

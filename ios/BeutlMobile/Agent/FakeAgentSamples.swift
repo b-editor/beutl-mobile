@@ -132,9 +132,9 @@ final class FakeTurn {
     }
 
     @discardableResult
-    func completed() -> Self {
+    func completed(durationMs: ProtocolInteger? = 42_000) -> Self {
         events.append(.turnCompleted(AgentTurnCompleted(
-            durationMs: 42_000, model: nil, threadId: threadId, turnId: turnId, timestamp: stamp())))
+            durationMs: durationMs, model: nil, threadId: threadId, turnId: turnId, timestamp: stamp())))
         return self
     }
 
@@ -214,11 +214,17 @@ extension FakeAgentSource {
         "TkSuQmCC",
     ].joined()
 
-    /// Threads like the ones a desktop's agents leave, for the projects of ``FakeProjectListSource/sample(now:)``.
+    /// The sample projects with ``sampleThreads(now:)``.
     static func sample(now: Date = .now, historyDelay: Duration = .zero, maxPageEvents: Int = .max) -> FakeAgentSource {
+        FakeAgentSource(
+            projects: FakeProjectListSource.sampleProjects(now: now), threads: sampleThreads(now: now),
+            historyDelay: historyDelay, maxPageEvents: maxPageEvents)
+    }
+
+    /// Threads like the ones a desktop's agents leave, for the projects of ``FakeProjectListSource/sampleProjects(now:)``.
+    static func sampleThreads(now: Date = .now) -> [String: [Thread]] {
         func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
         func iso(_ date: Date) -> String { date.formatted(.iso8601) }
-        let projects = FakeProjectListSource.sampleProjects(now: now)
 
         // Launch Teaser: a turn that ended, then one that waits for a permission.
         let first = FakeTurn(threadId: introThread, turnId: "t-intro-1", at: ago(14))
@@ -371,7 +377,7 @@ extension FakeAgentSource {
                 state: state, updatedAt: iso(at), model: model, lastActivityAt: iso(at))
         }
 
-        let threads: [String: [Thread]] = [
+        return [
             "launch-teaser": [
                 Thread(
                     summary: summary(introThread, "Tighten the intro and add title cards", provider: "claude",
@@ -416,6 +422,5 @@ extension FakeAgentSource {
                     events: logo),
             ],
         ]
-        return FakeAgentSource(projects: projects, threads: threads, historyDelay: historyDelay, maxPageEvents: maxPageEvents)
     }
 }

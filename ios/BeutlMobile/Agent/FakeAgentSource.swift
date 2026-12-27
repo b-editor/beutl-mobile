@@ -450,6 +450,35 @@ actor FakeAgentSource: AgentSource {
         }
     }
 
+    /// Lists a project the desktop has just made, so that it can be opened.
+    func addProject(_ project: RemoteProject) {
+        projects[project.id] = project
+    }
+
+    /// Changes a thread's entry in the list and tells the watchers.
+    func updateSummary(projectId: String, threadId: String, _ change: @Sendable (inout RemoteThreadSummary) -> Void) {
+        guard var list = threads[projectId], let index = list.firstIndex(where: { $0.summary.id == threadId })
+        else { return }
+        change(&list[index].summary)
+        guard list[index].summary != threads[projectId]?[index].summary else { return }
+        setThreads(list, projectId: projectId)
+    }
+
+    func isRunning(projectId: String, threadId: String) -> Bool {
+        thread(projectId, threadId)?.isRunning ?? false
+    }
+
+    /// The turn of the thread's latest event that belongs to one.
+    func latestTurnId(projectId: String, threadId: String) -> String? {
+        thread(projectId, threadId)?.events.reversed().lazy.compactMap(\.turnId).first
+    }
+
+    /// Sends the progress of a held export, or its end. One that has ended, such as by being cancelled, stays as it is.
+    func report(_ export: RemoteExport) {
+        guard exports[export.exportId]?.state == .running else { return }
+        finish(export)
+    }
+
     func setMaxPageEvents(_ value: Int) {
         maxPageEvents = value
     }

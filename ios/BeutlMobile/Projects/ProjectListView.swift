@@ -115,6 +115,7 @@ struct ProjectListView: View {
         case .loading:
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    DemoBanner()
                     HostStatusBanner()
                     ProjectListPlaceholder(columns: columns)
                 }
@@ -158,6 +159,7 @@ struct ProjectListView: View {
         let hasHosted = !hosted.isEmpty || model.hostedError != nil
         return ScrollView {
             VStack(alignment: .leading, spacing: 30) {
+                DemoBanner()
                 HostStatusBanner()
                 if sections.isEmpty && !hasHosted {
                     Group {

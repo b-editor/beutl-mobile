@@ -1,9 +1,11 @@
 import AuthenticationServices
 import SwiftUI
 
-/// Shown while no account is signed in: what the app does, the three steps to pair it with a desktop, and the sign-in.
+/// Shown while no account is signed in: what the app does, the three steps to pair it with a desktop, the sign-in and
+/// the demo.
 struct SignInView: View {
     @Environment(AccountSession.self) private var account
+    @Environment(DemoMode.self) private var demo: DemoMode?
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var glows = false
@@ -108,9 +110,20 @@ struct SignInView: View {
             .buttonStyle(.beutl(fills: true))
             .controlSize(.large)
             .disabled(account.state == .signingIn)
-            Text(account.server.origin.host() ?? "")
-                .font(.caption)
-                .foregroundStyle(BeutlTheme.textTertiary)
+            if let demo {
+                Button("Try the Demo") { demo.start() }
+                    .buttonStyle(.beutl(.secondary, fills: true))
+                    .disabled(account.state == .signingIn)
+            }
+            HStack(spacing: 6) {
+                Text(account.server.origin.host() ?? "")
+                Text(verbatim: "·")
+                    .accessibilityHidden(true)
+                Link("Privacy Policy", destination: account.server.privacyPolicyPage)
+                    .foregroundStyle(BeutlTheme.textSecondary)
+            }
+            .font(.caption)
+            .foregroundStyle(BeutlTheme.textTertiary)
         }
     }
 
