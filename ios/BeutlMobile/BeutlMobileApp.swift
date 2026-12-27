@@ -4,6 +4,7 @@ import SwiftUI
 struct BeutlMobileApp: App {
     @State private var account: AccountSession
     @State private var hosts: HostDirectory
+    @State private var demo = DemoMode()
 
     init() {
         ExportedVideos.shared.removeAll()
@@ -22,7 +23,14 @@ struct BeutlMobileApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(account: account, hosts: hosts)
+            Group {
+                if let session = demo.session {
+                    RootView(account: session.account, hosts: session.hosts)
+                } else {
+                    RootView(account: account, hosts: hosts)
+                }
+            }
+            .environment(demo)
         }
     }
 }

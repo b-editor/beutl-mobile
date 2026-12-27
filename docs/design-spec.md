@@ -114,11 +114,13 @@ label.
 
 ```text
 Signed out
-  └─ Sign in with Beutl (system browser session)
+  ├─ Sign in with Beutl (system browser session)
+  ├─ Try the Demo → Projects, over a made-up desktop
+  └─ Privacy Policy (browser)
 
 Signed in
   └─ Projects (desktop menu, +, search)
-       ├─ Desktop menu: switch desktop, refresh, sign out
+       ├─ Desktop menu: switch desktop, refresh, privacy policy, sign out, delete account
        ├─ New Project sheet
        └─ Project screen
             ├─ Phone upright (< 720 pt): stage over the conversation
@@ -191,7 +193,8 @@ accessibility.
 - A card of three numbered steps with icon tiles: Sign in with Beutl; Approve this phone (check the fingerprint);
   Ask, and watch it happen.
 - Bottom, over a fade: the sign-in error in attention colour, "Sign in with Beutl" (primary, full width, spinner while
-  the browser session is open), the server's host in caption tertiary. Content max width 460 pt.
+  the browser session is open), "Try the Demo" (secondary, full width), then in caption the server's host (tertiary)
+  and a link to the privacy policy (secondary). Content max width 460 pt.
 - Sign-in uses `ASWebAuthenticationSession`; tokens stay in the Keychain and refresh automatically.
 
 ### 5.2 Desktop menu and status banner
@@ -202,7 +205,8 @@ offline), the desktop's name and a chevron.
 1. **Desktops**: one row per account host with its name and `Online · macOS 26.2 · 1.3.0` or
    `Last seen 3 hours ago · Windows 11 · 1.3.0`; a checkmark on the current one. Online hosts first, then by last seen;
    hosts online on the relay but missing from the device list still appear. "Loading…" / "No desktops yet".
-2. **Refresh** and **Sign Out** (destructive), under the account's name.
+2. **Refresh**, **Privacy Policy**, **Sign Out** (destructive) and **Delete Account on Beutl Web**, under the
+   account's name. The policy and the deletion open Beutl Web in the browser; the account is deleted there.
 
 The status banner sits at the top of the list's content while the chosen desktop cannot be controlled. It is a card
 with an `IconTile`, a title and a message, tinted by its state (gradient from the tint at 10% into `surface`, tint
@@ -218,6 +222,19 @@ with an `IconTile`, a title and a message, tinted by its state (gradient from th
 
 The fingerprint chip shows this phone's short fingerprint (16 characters in four groups, monospaced, selectable) with
 a key symbol; VoiceOver reads the full fingerprint.
+
+#### Demo
+
+The demo runs the app's own screens over a made-up desktop (`Demo/`), without an account or a connection. App Review
+uses it too, since nobody is there to approve its phone on a desktop.
+
+- A card at the top of the project list says "This is a demo", that everything is made up and that nothing leaves the
+  device, with **Leave Demo** (secondary, compact). The desktop menu has Leave Demo in place of Sign Out and Delete
+  Account.
+- The agent plays its part: it goes on after an approval or an answer. To a message it answers that this is the demo and
+  that nothing was changed. An export ends with a video of 3 seconds, drawn on the phone from the preview's picture.
+- It starts afresh each time. The signed-in account, the device key and the chosen desktop are not touched.
+- A new screen or action has to work in the demo as well: App Review expects it to show all that the app does.
 
 ### 5.3 Project list
 
@@ -556,6 +573,7 @@ Feedback rules:
 | Tokens and components | `DesignSystem/BeutlTheme.swift`, `DesignSystem/Components.swift` | — |
 | Sign in | `Account/SignInView.swift` | `AccountSessionTests` |
 | Desktop menu / banner | `Hosts/HostPicker.swift`, `Hosts/HostStatusBanner.swift` | `HostsTests` |
+| Demo | `Demo/DemoMode.swift`, `Demo/DemoDesktop.swift`, `Demo/DemoAgentSource.swift` | `DemoTests` |
 | Project list | `Projects/ProjectListView.swift`, `Projects/ProjectCards.swift`, `Projects/NewProjectSheet.swift` | `ProjectListModelTests` |
 | Project screen and stage | `Agent/AgentProjectView.swift`, `Agent/ProjectStage.swift`, `Agent/AgentBackdrop.swift`, `Agent/ThreadListSheet.swift` | `ProjectStageLayoutTests` |
 | Conversation | `Agent/AgentThreadView.swift`, `Agent/AgentRowViews.swift`, `Agent/AgentComposer.swift`, `Agent/AgentNewThreadView.swift`, `Agent/AgentSurfaceViews.swift` | `AgentThreadModelTests`, `AgentThreadActionTests`, `AgentComposerTests`, `AgentUiSurfaceTests` |

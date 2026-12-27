@@ -34,6 +34,11 @@ struct BeutlServer: Sendable, Hashable {
     var devicesEndpoint: URL { url("/api/v3/remote/devices") }
     var remoteIceServersEndpoint: URL { url("/api/v3/remote/ice-servers") }
 
+    // Pages for the browser, which Beutl Web shows in the browser's language.
+    var privacyPolicyPage: URL { url("/docs/privacy") }
+    /// Where the account can be deleted, after signing in there.
+    var accountDeletionPage: URL { url("/dashboard/account/personal-data") }
+
     private func url(_ path: String) -> URL {
         var text = origin.absoluteString
         while text.hasSuffix("/") { text.removeLast() }

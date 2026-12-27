@@ -118,6 +118,22 @@ final class AgentExportModelTests {
         try await eventually("the export to run") { await MainActor.run { model.export?.exportId.isEmpty == false } }
     }
 
+    /// A model follows its export until it hears of the end, and stays in memory for as long.
+    @Test func aCancelledExportLetsGoOfItsModel() async throws {
+        weak var closed: AgentExportModel?
+        do {
+            let model = makeModel(pollInterval: .seconds(3600))
+            closed = model
+            try await startRunningExport(model)
+            model.cancel()
+            try await finish(model)
+        }
+        for _ in 0..<pollBudget where closed != nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(closed == nil)
+    }
+
     /// The request got lost, not the export: the desktop goes on with it.
     @Test func aVideoStillArrivesWhenCancellingFailed() async throws {
         // Asks nothing by itself: on a slow machine, such a question took the failure meant for the request to cancel.

@@ -1,5 +1,6 @@
 import Foundation
-import UIKit
+import SwiftUI
+import Synchronization
 
 /// A ``PreviewSource`` that plays made-up scenes without a desktop, for screenshots and SwiftUI previews. It keeps a
 /// playhead as the desktop does (seeks and steps land on frames, the end pauses on the last frame), answers offers at
@@ -30,7 +31,7 @@ actor FakePreviewSource: PreviewSource {
         var isStreaming = false
     }
 
-    private let scenes: [String: [Scene]]
+    private let scenes: Mutex<[String: [Scene]]>
     private var playbacks: [String: Playback] = [:]
     private var watchers: [UUID: (project: String, continuation: AsyncStream<PreviewEvent>.Continuation)] = [:]
     private var endTasks: [String: Task<Void, Never>] = [:]
@@ -42,8 +43,24 @@ actor FakePreviewSource: PreviewSource {
     ///   - scenes: each project's scenes, the one the project opens with first.
     ///   - start: where each project's playhead starts, in seconds.
     init(scenes: [String: [Scene]], start: [String: Double] = [:]) {
-        self.scenes = scenes
+        self.scenes = Mutex(scenes)
         self.start = start
+    }
+
+    /// Adds empty scenes of the project's size, for one the desktop has just made: the two that ``FakeAgentSource``
+    /// opens every project with.
+    nonisolated func addProject(_ project: RemoteProject) {
+        let added = ["Main.scene", "Scenes/Intro.scene"].map { path in
+            Scene(
+                path: path, title: project.name, width: project.scene?.width ?? 1920,
+                height: project.scene?.height ?? 1080, frameRate: project.scene?.frameRate ?? "30/1", duration: 10,
+                hue: 0.6)
+        }
+        scenes.withLock { $0[project.id] = added }
+    }
+
+    private nonisolated func scenes(of projectId: String) -> [Scene]? {
+        scenes.withLock { $0[projectId] }
     }
 
     // MARK: PreviewSource
@@ -51,7 +68,7 @@ actor FakePreviewSource: PreviewSource {
     func state(projectId: String, scene: String?) async throws -> RemotePlaybackState {
         var playback = try playback(projectId)
         if let scene, scene != playback.scene.path {
-            guard let next = scenes[projectId]?.first(where: { $0.path == scene }) else {
+            guard let next = scenes(of: projectId)?.first(where: { $0.path == scene }) else {
                 throw RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "The project has no such scene.")
             }
             playback = Playback(scene: next, anchor: 0, anchorTime: now, resolution: playback.resolution,
@@ -138,7 +155,7 @@ actor FakePreviewSource: PreviewSource {
     func subscribeTimeline(projectId: String, scene: String?) async throws -> RemoteTimelineOverview {
         let playback = try playback(projectId)
         let path = scene ?? playback.scene.path
-        guard let scene = scenes[projectId]?.first(where: { $0.path == path }) else {
+        guard let scene = scenes(of: projectId)?.first(where: { $0.path == path }) else {
             throw RemoteRPCError(code: RemoteErrorCodes.invalidParams, message: "The project has no such scene.")
         }
         timelineScenes[projectId] = path
@@ -169,12 +186,14 @@ actor FakePreviewSource: PreviewSource {
     }
 
     @MainActor func makePeer(projectId: String, iceServers: [RemoteIceServer], relayOnly: Bool) -> any PreviewPeer {
-        FakePreviewPeer(picture: picture(for: projectId))
+        let scene = scenes(of: projectId)?.first
+        return FakePreviewPeer(
+            picture: picture(for: projectId), width: scene?.width ?? 1920, height: scene?.height ?? 1080)
     }
 
     /// The picture a fake peer draws for a project.
     nonisolated func picture(for projectId: String) -> PreviewPicture {
-        let scene = scenes[projectId]?.first
+        let scene = scenes(of: projectId)?.first
         return .pattern(hue: scene?.hue ?? 0.6, title: scene?.title ?? "")
     }
 
@@ -184,7 +203,7 @@ actor FakePreviewSource: PreviewSource {
 
     private func playback(_ projectId: String) throws -> Playback {
         if let playback = playbacks[projectId] { return playback }
-        guard let scene = scenes[projectId]?.first else {
+        guard let scene = scenes(of: projectId)?.first else {
             throw RemoteRPCError(code: AgentActionError.projectNotLoaded, message: "The project is not loaded.")
         }
         let playback = Playback(scene: scene, anchor: frameAtOrBefore(start[projectId] ?? 0, scene), anchorTime: now)
@@ -311,12 +330,14 @@ final class FakePreviewPeer: PreviewPeer {
     let picture: PreviewPicture
     private let frame: UIImage?
 
-    init(picture: PreviewPicture) {
+    init(picture: PreviewPicture, width: Int = 1920, height: Int = 1080) {
         self.picture = picture
         (events, continuation) = AsyncStream.makeStream(of: PreviewPeerEvent.self)
         (frames, frameContinuation) = AsyncStream.makeStream(of: UIImage.self)
         if case .pattern(let hue, let title) = picture {
-            frame = Self.pictureFrame(hue: hue, title: title)
+            let scale = 640 / CGFloat(max(width, height, 1))
+            frame = Self.pictureFrame(
+                hue: hue, title: title, size: CGSize(width: CGFloat(width) * scale, height: CGFloat(height) * scale))
         } else {
             frame = nil
         }
@@ -341,28 +362,11 @@ final class FakePreviewPeer: PreviewPeer {
         frameContinuation.finish()
     }
 
-    /// A still of the fake scene, so the agent screen's live backdrop shows the same picture as the preview.
-    private static func pictureFrame(hue: Double, title: String) -> UIImage {
-        let size = CGSize(width: 640, height: 360)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: format).image { context in
-            let cg = context.cgContext
-            let space = CGColorSpaceCreateDeviceRGB()
-            let colors = [
-                UIColor(hue: hue, saturation: 0.7, brightness: 0.78, alpha: 1).cgColor,
-                UIColor(hue: hue, saturation: 0.8, brightness: 0.32, alpha: 1).cgColor,
-                UIColor.black.cgColor,
-            ] as CFArray
-            if let gradient = CGGradient(colorsSpace: space, colors: colors, locations: [0, 0.5, 1]) {
-                cg.drawLinearGradient(
-                    gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
-            }
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 40, weight: .heavy),
-                .foregroundColor: UIColor.white,
-            ]
-            (title as NSString).draw(at: CGPoint(x: 44, y: size.height * 0.42), withAttributes: attributes)
-        }
+    /// A still of the picture in the scene's shape, for the agent screen's backdrop and until the peer is live.
+    private static func pictureFrame(hue: Double, title: String, size: CGSize) -> UIImage? {
+        let frame = PreviewPatternFrame(hue: hue, title: title, time: 0, duration: 0, frameRate: PreviewFrameRate("30/1"))
+        let renderer = ImageRenderer(content: frame.frame(width: size.width, height: size.height))
+        renderer.scale = 1
+        return renderer.uiImage
     }
 }

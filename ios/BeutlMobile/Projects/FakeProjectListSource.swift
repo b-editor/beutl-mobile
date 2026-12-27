@@ -11,6 +11,9 @@ actor FakeProjectListSource: ProjectListSource {
     private var thumbnailHues: [String: Double]
     private var continuations: [UUID: AsyncStream<RemoteProjectsChanged>.Continuation] = [:]
 
+    /// Runs before a project that was created or cloned is returned, so that the other sources know it too.
+    private let projectAdded: (@Sendable (RemoteProject) async -> Void)?
+
     /// Every `projects/thumbnail` request, in order.
     private(set) var thumbnailRequests: [RemoteThumbnailParams] = []
     /// How many times `projects/list` was called.
@@ -46,9 +49,11 @@ actor FakeProjectListSource: ProjectListSource {
     init(
         projects: [RemoteProject], thumbnailHues: [String: Double] = [:],
         templates: [RemoteProjectTemplate] = FakeProjectListSource.sampleTemplates,
-        hostedRepositories: [RemoteHostedRepository] = []
+        hostedRepositories: [RemoteHostedRepository] = [],
+        projectAdded: (@Sendable (RemoteProject) async -> Void)? = nil
     ) {
         self.projects = projects
+        self.projectAdded = projectAdded
         self.templates = templates
         self.hosted = hostedRepositories
         self.thumbnailHues = thumbnailHues
@@ -131,6 +136,7 @@ actor FakeProjectListSource: ProjectListSource {
                 width: template.width, height: template.height, frameRate: "30/1", duration: 0),
             thumbnailVersion: nil)
         projects.insert(project, at: 0)
+        await projectAdded?(project)
         let change = RemoteProjectsChanged(changed: [project], removed: [], order: projects.map(\.id))
         for continuation in continuations.values {
             continuation.yield(change)
@@ -166,6 +172,7 @@ actor FakeProjectListSource: ProjectListSource {
             scene: RemoteSceneSummary(width: 1920, height: 1080, frameRate: "30/1", duration: 0),
             thumbnailVersion: nil)
         projects.insert(project, at: 0)
+        await projectAdded?(project)
         let change = RemoteProjectsChanged(changed: [project], removed: [], order: projects.map(\.id))
         for continuation in continuations.values {
             continuation.yield(change)
@@ -306,20 +313,23 @@ extension FakeProjectListSource {
     ]
 
     /// Projects like the ones a desktop lists, edited relative to `now`.
-    static func sample(now: Date = .now) -> FakeProjectListSource {
+    static func sample(
+        now: Date = .now, projects: [RemoteProject]? = nil,
+        projectAdded: (@Sendable (RemoteProject) async -> Void)? = nil
+    ) -> FakeProjectListSource {
         let hues: [String: Double] = [
             "launch-teaser": 0.62, "travel-vlog": 0.05, "podcast-ep12": 0.78, "product-demo": 0.48,
         ]
         return FakeProjectListSource(
-            projects: sampleProjects(now: now), thumbnailHues: hues,
+            projects: projects ?? sampleProjects(now: now), thumbnailHues: hues,
             hostedRepositories: [
                 RemoteHostedRepository(
                     id: "hosted-cloud-short", name: "Cloud Short",
                     updatedAt: now.addingTimeInterval(-3600).formatted(.iso8601)),
-            ])
+            ], projectAdded: projectAdded)
     }
 
-    /// The projects of ``sample(now:)``.
+    /// The projects of ``sample(now:projects:projectAdded:)``.
     static func sampleProjects(now: Date = .now) -> [RemoteProject] {
         func ago(_ minutes: Double) -> String {
             now.addingTimeInterval(-minutes * 60).formatted(.iso8601)

@@ -630,15 +630,29 @@ struct PreviewPatternView: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !model.isPlaying)) { context in
             let _ = context.date
-            let time = model.frameRate.time(ofFrame: model.frameRate.frame(at: model.currentPosition))
-            Canvas { canvas, size in
-                draw(in: &canvas, size: size, time: time)
-            }
+            PreviewPatternFrame(
+                hue: hue, title: title, time: model.frameRate.time(ofFrame: model.frameRate.frame(at: model.currentPosition)),
+                duration: model.duration, frameRate: model.frameRate)
         }
         .accessibilityHidden(true)
     }
+}
 
-    private func draw(in canvas: inout GraphicsContext, size: CGSize, time: Double) {
+/// One frame of the generated picture.
+struct PreviewPatternFrame: View {
+    let hue: Double
+    let title: String
+    let time: Double
+    let duration: Double
+    let frameRate: PreviewFrameRate
+
+    var body: some View {
+        Canvas { canvas, size in
+            draw(in: &canvas, size: size)
+        }
+    }
+
+    private func draw(in canvas: inout GraphicsContext, size: CGSize) {
         let rect = CGRect(origin: .zero, size: size)
         let deep = Color(hue: hue, saturation: 0.8, brightness: 0.32)
         let bright = Color(hue: (hue + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.7, brightness: 0.78)
@@ -667,8 +681,9 @@ struct PreviewPatternView: View {
                 with: .color(.white.opacity(0.22 + 0.08 * Double(index % 2))))
         }
 
-        // The title and a lower third.
-        let titleSize = max(10, size.height * 0.11)
+        // The title and a lower third. In a tall scene the text goes by the width, so that it fits.
+        let textScale = min(size.height, size.width * 9 / 16)
+        let titleSize = max(10, textScale * 0.11)
         canvas.draw(
             Text(title).font(.system(size: titleSize, weight: .heavy)).foregroundStyle(.white),
             at: CGPoint(x: size.width * 0.07, y: size.height * 0.5), anchor: .leading)
@@ -678,15 +693,15 @@ struct PreviewPatternView: View {
         canvas.fill(
             Path(CGRect(x: barRect.minX, y: barRect.minY, width: size.height * 0.008, height: barRect.height)),
             with: .color(BeutlTheme.accent))
-        let caption = PreviewTimecode.format(time, rate: model.frameRate, showsHours: false)
+        let caption = PreviewTimecode.format(time, rate: frameRate, showsHours: false)
         canvas.draw(
             Text(verbatim: "SCENE 1  ·  \(caption)")
-                .font(.system(size: max(7, size.height * 0.032), weight: .semibold).monospacedDigit())
+                .font(.system(size: max(7, textScale * 0.032), weight: .semibold).monospacedDigit())
                 .foregroundStyle(.white.opacity(0.9)),
             at: CGPoint(x: barRect.minX + size.height * 0.03, y: barRect.midY), anchor: .leading)
 
         // A progress line along the bottom.
-        let progress = model.duration > 0 ? min(1, time / model.duration) : 0
+        let progress = duration > 0 ? min(1, time / duration) : 0
         canvas.fill(
             Path(CGRect(x: 0, y: size.height - size.height * 0.008, width: size.width * progress,
                         height: size.height * 0.008)),
