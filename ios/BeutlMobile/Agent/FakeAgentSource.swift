@@ -290,7 +290,7 @@ actor FakeAgentSource: AgentSource {
         let cancelled = RemoteExport(
             exportId: export.exportId, projectId: export.projectId, scene: export.scene, state: .cancelled,
             completedFrames: export.completedFrames, totalFrames: export.totalFrames, message: "Cancelled")
-        exports[exportId] = cancelled
+        finish(cancelled)
         return cancelled
     }
 

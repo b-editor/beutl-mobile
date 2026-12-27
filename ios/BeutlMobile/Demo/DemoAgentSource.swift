@@ -130,13 +130,14 @@ actor DemoAgentSource: AgentSource {
     }
 
     func respondSurface(projectId: String, threadId: String, answer: AgentSurfaceAnswer) async throws {
-        let key = ThreadKey(projectId: projectId, threadId: threadId)
-        let wasRunning = await threads.isRunning(projectId: projectId, threadId: threadId)
-        try await threads.respondSurface(projectId: projectId, threadId: threadId, answer: answer)
-        // A card's choice can come with a message, which starts a turn.
-        if !wasRunning, await threads.isRunning(projectId: projectId, threadId: threadId) {
-            await goOn(with: await reply(in: projectId), in: key)
+        // A card's choice can come with a message, which waits for a running turn as any other message does.
+        var choice = answer
+        choice.prompt = nil
+        if let prompt = answer.prompt, !prompt.isEmpty {
+            _ = try await send(projectId: projectId, threadId: threadId, text: prompt, frame: nil)
+            guard choice.optionId != nil || choice.formValues != nil || choice.formSkipped == true else { return }
         }
+        try await threads.respondSurface(projectId: projectId, threadId: threadId, answer: choice)
     }
 
     /// Plays the rest of the turn that waited for the user.
@@ -216,6 +217,7 @@ actor DemoAgentSource: AgentSource {
         await threads.holdExports()
         var export = try await threads.startExport(projectId: projectId, scene: scene)
         export.totalFrames = DemoVideo.frameCount
+        await threads.report(export)
         exports[export.exportId] = projectId
         let name = await projects.projects.first { $0.id == projectId }?.name ?? "Beutl"
         let started = export

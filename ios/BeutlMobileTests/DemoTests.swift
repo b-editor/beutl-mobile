@@ -151,6 +151,23 @@ struct DemoTests {
         #expect(try await completedTurns("launch-teaser", id) == 2)
     }
 
+    @Test func aCardsMessageSentDuringATurnStartsTheNextOne() async throws {
+        let agent = DemoDesktop.makeStatus(pace: .milliseconds(20)).agent
+        let id = FakeAgentSource.styleThread
+        #expect(try await agent.send(projectId: "launch-teaser", threadId: id, text: "one", frame: nil).turnId != nil)
+        try await agent.respondSurface(
+            projectId: "launch-teaser", threadId: id,
+            answer: AgentSurfaceAnswer(
+                toolCallId: "call-style", surfaceId: "title-card-style", surfaceTurnId: "t-style-1", optionId: "bold",
+                prompt: "Use the bold look."))
+        try await eventually("both turns to end") {
+            let events = try? await agent.history(
+                projectId: "launch-teaser", threadId: id, before: nil, maxTurns: 10).events
+            // The sample's own turn, then the two.
+            return events?.count { if case .turnCompleted = $0.event { true } else { false } } == 3
+        }
+    }
+
     @Test func readingAThreadMarksItAsRead() async throws {
         let id = FakeAgentSource.gradeThread
         #expect(try await thread("launch-teaser", id).isUnread)
@@ -199,6 +216,7 @@ struct DemoTests {
     @Test func aCancelledExportStaysCancelled() async throws {
         let agent = DemoDesktop.makeStatus(pace: .milliseconds(80)).agent
         let export = try await agent.startExport(projectId: "launch-teaser", scene: nil)
+        #expect(try await agent.exportStatus(exportId: export.exportId).totalFrames == export.totalFrames)
         #expect(try await agent.cancelExport(exportId: export.exportId).state == .cancelled)
         try await Task.sleep(for: .milliseconds(100))
         #expect(try await agent.exportStatus(exportId: export.exportId).state == .cancelled)
